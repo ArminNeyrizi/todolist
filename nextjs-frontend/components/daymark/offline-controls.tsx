@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {deriveVaultKey,DEVICE_VAULT_OWNER,openVault,readVault,saveVault} from "./offline-vault";
+import {deriveVaultKey,DEVICE_VAULT_OWNER,openVault,pullPlanner,readVault,savePlanner,saveVault} from "./offline-vault";
 import type {Workspace} from "./types";
 
 export function OfflineControls({state,lang}:{state:Workspace;lang:"en"|"fa"}){
@@ -39,6 +39,9 @@ export function OfflineControls({state,lang}:{state:Workspace;lang:"en"|"fa"}){
    const salt=v?.salt??crypto.getRandomValues(new Uint8Array(16));
    const key=v?.key??await deriveVaultKey(pass,salt);
    await saveVault(owner,state,key,salt);
+   // Task-only activation remains available if a staged Planner API is not yet available.
+   const planner=await pullPlanner(owner).catch(()=>null);
+   if(planner)await savePlanner(owner,planner,key,true);
    localStorage.setItem(DEVICE_VAULT_OWNER,owner);
    vault.current={owner,key,salt};
    setStatus(fa?"نسخهٔ آفلاین روی این دستگاه آماده شد":"Offline copy ready on this device");
@@ -50,7 +53,7 @@ export function OfflineControls({state,lang}:{state:Workspace;lang:"en"|"fa"}){
  return <div className="dm-offline-setup">
   <button type="button" className="dm-account" onClick={()=>setOpen(!open)}>{fa?"آفلاین روی این دستگاه":"Offline on this device"}</button>
   {open&&<form onSubmit={e=>{e.preventDefault();void activate()}}>
-   <p>{fa?"عنوان، توضیحات، تاریخ، اولویت و نام پروژه‌های شخصی به شکل رمزگذاری‌شده روی این دستگاه ذخیره می‌شوند. فقط روی دستگاه شخصی فعال کن.":"Personal task titles, descriptions, dates, priorities and project names are stored encrypted on this device. Enable only on a trusted device."}</p>
+   <p>{fa?"عنوان، توضیحات، تاریخ، اولویت و نام پروژه‌های شخصی و بازه‌های پلنر به شکل رمزگذاری‌شده روی این دستگاه ذخیره می‌شوند. فقط روی دستگاه شخصی فعال کن.":"Personal task titles, descriptions, dates, priorities project names and Planner blocks are stored encrypted on this device. Enable only on a trusted device."}</p>
    <label>{fa?"رمز جداگانهٔ آفلاین (حداقل ۱۰ نویسه)":"Separate offline passphrase (at least 10 characters)"}
    <input type="password" autoComplete="new-password" value={pass} onChange={e=>setPass(e.target.value)} minLength={10} required/></label>
    <button className="dm-secondary" type="submit" disabled={busy}>{fa?"آماده‌سازی نسخهٔ محلی":"Prepare offline copy"}</button>

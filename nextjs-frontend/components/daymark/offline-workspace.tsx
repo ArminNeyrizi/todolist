@@ -1,24 +1,29 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {DEVICE_VAULT_OWNER,openVault,personalSnapshot,readDrafts,saveVault,withDraftLock,writeDrafts,type EditableTaskFields,type OfflineSnapshot,type OfflineTaskDraft} from "./offline-vault";
+import {
+ DEVICE_VAULT_OWNER,isBlockDraft,isTaskDraft,openVault,personalSnapshot,projectPlanner,pullPlanner,readDrafts,
+ readPlanner,savePlanner,saveVault,withDraftLock,writeDrafts,type EditableTaskFields,type OfflinePlanner,
+ type OfflineSnapshot,type OfflineDraft,type OfflineBlockDraft,type OfflineTaskDraft
+} from "./offline-vault";
+import OfflinePlannerPanel,{type PlannerChange} from "./offline-planner";
 import {overlayCompletions,readCompletions,removeCompletion,storeCompletion} from "./completion-outbox";
 import {taskDetails,type Task,type Workspace} from "./types";
 
-type LocalState={workspace:OfflineSnapshot;key:CryptoKey;salt:Uint8Array<ArrayBuffer>;drafts:OfflineTaskDraft[]};
+type LocalState={workspace:OfflineSnapshot;key:CryptoKey;salt:Uint8Array<ArrayBuffer>;drafts:OfflineDraft[];planner:OfflinePlanner|null};
 
 export default function OfflineWorkspace(){
  const [lang,setLang]=useState<"en"|"fa">("en"),[pass,setPass]=useState(""),[local,setLocal]=useState<LocalState|null>(null);
  const [owner,setOwner]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [title,setTitle]=useState(""),[editing,setEditing]=useState<string|null>(null);
  const [fields,setFields]=useState<EditableTaskFields|null>(null);
- const typing=useRef(false);
- const [conflict,setConflict]=useState<OfflineTaskDraft|null>(null);
+ const typing=useRef(false),plannerEditing=useRef(false);
+ const [conflict,setConflict]=useState<OfflineDraft|null>(null);
  const active=useRef<LocalState|null>(null),changing=useRef(false),syncing=useRef(false);
  const fa=lang==="fa";
  function publish(state:LocalState|null){active.current=state;setLocal(state);}
  useEffect(()=>{
   const read=()=>{try{setOwner(localStorage.getItem(DEVICE_VAULT_OWNER));setLang(localStorage.getItem("daymark-language")==="fa"?"fa":"en")}catch{/* disabled */}};
-  const change=(e:StorageEvent)=>{if(e.key===DEVICE_VAULT_OWNER||e.key===null||e.key?.startsWith("daymark-offline-drafts-v1:")){publish(null);clearEditor();setConflict(null);read()}};
+  const change=(e:StorageEvent)=>{if(e.key===DEVICE_VAULT_OWNER||e.key===null||e.key?.startsWith("daymark-offline-drafts-v1:")||e.key?.startsWith("daymark-offline-blocks-v1:")){publish(null);clearEditor();plannerEditing.current=false;setConflict(null);read()}};
   const timer=setTimeout(read,0);
   window.addEventListener("storage",change);return()=>{clearTimeout(timer);window.removeEventListener("storage",change)};
  },[]);
@@ -26,27 +31,29 @@ export default function OfflineWorkspace(){
   if(!local?.workspace.owner_id)return;
   let alive=true;
   const reconnect=async()=>{
-   if(typing.current||changing.current||syncing.current||document.visibilityState==="hidden")return;
+   if(typing.current||plannerEditing.current||changing.current||syncing.current||document.visibilityState==="hidden")return;
    const state=active.current,account=state?.workspace.owner_id;
    if(!state||!account)return;
    let holdsSync=false;
    try{
     const r=await fetch("/api/todo/workspace",{cache:"no-store",signal:AbortSignal.timeout(5000)});
-    if(!alive||!r.ok||active.current!==state||typing.current||changing.current||syncing.current)return;
+    if(!alive||!r.ok||active.current!==state||typing.current||plannerEditing.current||changing.current||syncing.current)return;
     syncing.current=true;holdsSync=true;
     const data=await r.json();
     if(!alive||active.current!==state)return;
     if(data.owner_id!==account){
-     publish(null);clearEditor();setConflict(null);setError(fa?"حساب آنلاین متفاوت است؛ نسخهٔ محلی قفل شد":"Online account differs; offline workspace locked");return;
+     publish(null);clearEditor();plannerEditing.current=false;setConflict(null);setError(fa?"حساب آنلاین متفاوت است؛ نسخهٔ محلی قفل شد":"Online account differs; offline workspace locked");return;
     }
     if(!navigator.locks&&state.drafts.length===0){location.replace("/dashboard");return;}
     const finished=await withDraftLock(account,async()=>{
      let remaining=await readDrafts(account,state.key);
      const initialCount=remaining.length;
-     let rejected:OfflineTaskDraft|null=null;
+     let rejected:OfflineDraft|null=null;
+     let plannerUpdated=false;
      for(const draft of [...remaining]){
       if(!alive||active.current!==state||localStorage.getItem(DEVICE_VAULT_OWNER)!==account)return false;
-      const ack=await fetch("/api/todo/offline/task-operations",{method:"POST",
+      const endpoint=isBlockDraft(draft)?"/api/daymark/time/offline-operations":"/api/todo/offline/task-operations";
+      const ack=await fetch(endpoint,{method:"POST",
         headers:{"Content-Type":"application/json"},body:JSON.stringify({...draft,owner_id:account}),
         cache:"no-store",signal:AbortSignal.timeout(8000)});
       if(!alive||active.current!==state)return false;
@@ -54,6 +61,7 @@ export default function OfflineWorkspace(){
        rejected??=draft;setConflict(rejected);continue;
       }
       if(!ack.ok||(await ack.json()).applied!==true)return false;
+      plannerUpdated||=isBlockDraft(draft);
       remaining=remaining.filter(x=>x.operation_id!==draft.operation_id);
      }
      // Keep acknowledged drafts until their new baseline is safely encrypted.
@@ -63,9 +71,12 @@ export default function OfflineWorkspace(){
       if(!response.ok)return false;
       const latest=await response.json() as Workspace;
       if(!alive||active.current!==state||latest.owner_id!==account||localStorage.getItem(DEVICE_VAULT_OWNER)!==account)return false;
+      const planner=plannerUpdated?await pullPlanner(account):state.planner;
+      if(!alive||active.current!==state||localStorage.getItem(DEVICE_VAULT_OWNER)!==account)return false;
       await saveVault(account,latest,state.key,state.salt);
+      if(plannerUpdated&&planner)await savePlanner(account,planner,state.key);
       await writeDrafts(account,state.key,remaining);
-      if(rejected&&active.current===state)publish({...state,workspace:personalSnapshot(latest),drafts:remaining});
+      if(rejected&&active.current===state)publish({...state,workspace:personalSnapshot(latest),drafts:remaining,planner});
      }
      return !rejected;
     });
@@ -89,7 +100,7 @@ export default function OfflineWorkspace(){
     const latest=await refreshed.json() as Workspace;
     if(!alive||active.current!==state||latest.owner_id!==account)return;
     await saveVault(account,latest,state.key,state.salt);
-    if(alive&&active.current===state&&!typing.current)location.replace("/dashboard");
+    if(alive&&active.current===state&&!typing.current&&!plannerEditing.current)location.replace("/dashboard");
    }catch{/* stay available offline; encrypted drafts are retained */}
    finally{if(holdsSync)syncing.current=false;}
   };
@@ -103,16 +114,18 @@ export default function OfflineWorkspace(){
   try{
    const {state,key,salt}=await openVault(owner,pass);
    const drafts=await readDrafts(owner,key);
+   const planner=await readPlanner(owner,key).catch(()=>null);
    if(localStorage.getItem(DEVICE_VAULT_OWNER)!==owner)throw Error("Account changed");
-   publish({workspace:state,key,salt,drafts});setPass("");
+   publish({workspace:state,key,salt,drafts,planner});setPass("");
   }catch{setError(fa?"رمز درست نیست یا نسخهٔ آفلاین در دسترس نیست":"Incorrect passphrase or offline copy unavailable")}
   finally{setBusy(false)}
  }
  let pending:ReturnType<typeof readCompletions>=[];
  try{if(local&&owner)pending=readCompletions(localStorage,owner)}catch{/* storage unavailable */}
  const live=local?overlayCompletions(local.workspace,pending):null;
- const rendered=live?.tasks.filter(t=>!local?.drafts.some(d=>d.task_id===t.id&&d.action==="trash")).map(t=>{
-  const draft=local?.drafts.find(d=>d.task_id===t.id);
+ const taskDrafts=local?.drafts.filter(isTaskDraft)??[];
+ const rendered=live?.tasks.filter(t=>!taskDrafts.some(d=>d.task_id===t.id&&d.action==="trash")).map(t=>{
+  const draft=taskDrafts.find(d=>d.task_id===t.id);
   if(draft?.action==="rename")return {...t,title:draft.title};
   if(draft?.action==="edit")return {...t,...draft.changes};
   return t;
@@ -128,7 +141,7 @@ export default function OfflineWorkspace(){
   }:null);
  }
  async function queueTask(action:"create"|"rename"|"edit"|"trash",task?:Task){
-  if(!local||!owner||changing.current||syncing.current||action!=="create"&&(!task||local.drafts.some(d=>d.task_id===task.id)||pending.some(x=>x.taskId===task.id)))return;
+  if(!local||!owner||changing.current||syncing.current||action!=="create"&&(!task||taskDrafts.some(d=>d.task_id===task.id)||pending.some(x=>x.taskId===task.id)))return;
   const shared={operation_id:crypto.randomUUID(),task_id:task?.id??crypto.randomUUID()};
   let draft:OfflineTaskDraft;
   if(action==="edit"){
@@ -157,7 +170,7 @@ export default function OfflineWorkspace(){
   try{
    const next=await withDraftLock(owner,async()=>{
     const current=await readDrafts(owner,local.key);
-    if(task&&current.some(x=>x.task_id===task.id))throw Error("Task already pending");
+    if(task&&current.some(x=>isTaskDraft(x)&&x.task_id===task.id))throw Error("Task already pending");
     const updated=[...current,draft];await writeDrafts(owner,local.key,updated);return updated;
    });
    if(active.current===local)publish({...local,drafts:next});
@@ -165,13 +178,42 @@ export default function OfflineWorkspace(){
   }catch{setError(fa?"تغییر ذخیره نشد":"Change was not saved")}
   finally{changing.current=false;setBusy(false)}
  }
- async function discard(draft:OfflineTaskDraft){
+ async function queueBlock(change:PlannerChange){
+  if(!local?.planner||!owner||changing.current||syncing.current)return false;
+  changing.current=true;setBusy(true);setError("");
+  try{
+   const next=await withDraftLock(owner,async()=>{
+    const current=await readDrafts(owner,local.key),planner=await readPlanner(owner,local.key);
+    if(!planner)throw Error("Offline Planner unavailable");
+    const id=change.action==="block_create"?crypto.randomUUID():change.block.id;
+    const queued=current.filter(isBlockDraft);
+    const latest=projectPlanner(planner,queued).find(block=>block.id===id);
+    const prior=queued.filter(draft=>draft.entry_id===id).at(-1);
+    const keys={operation_id:crypto.randomUUID(),entry_id:id,depends_on:prior?.operation_id??null};
+    let draft:OfflineBlockDraft;
+    if(change.action==="block_create")draft={...keys,action:change.action,schedule:change.schedule,task_id:change.task_id};
+    else{
+     if(!latest||latest.version!==change.block.version)throw Error("Block changed after editing began");
+     draft=change.action==="block_edit"?{...keys,action:change.action,schedule:change.schedule,version:latest.version}:
+       {...keys,action:change.action,version:latest.version};
+    }
+    const updated=[...current,draft];await writeDrafts(owner,local.key,updated);return {updated,planner};
+   });
+   if(active.current===local)publish({...local,drafts:next.updated,planner:next.planner});
+   return true;
+  }catch{setError(fa?"بازه ذخیره نشد":"Planner block was not saved");return false}
+  finally{changing.current=false;setBusy(false)}
+ }
+ async function discard(draft:OfflineDraft){
   if(!local||!owner||syncing.current||changing.current)return;
-  if(!window.confirm(fa?"این تغییر محلی کنار گذاشته شود؟":"Discard this local change?"))return;
+  const isPlanner=isBlockDraft(draft);
+  if(!window.confirm(isPlanner
+   ?(fa?"تمام تغییرات همگام‌نشدهٔ همین بازه کنار گذاشته شوند؟":"Discard all unsynced changes for this block?")
+   :(fa?"این تغییر محلی کنار گذاشته شود؟":"Discard this local change?")))return;
   changing.current=true;
   try{
    const next=await withDraftLock(owner,async()=>{
-    const updated=(await readDrafts(owner,local.key)).filter(x=>x.operation_id!==draft.operation_id);
+    const updated=(await readDrafts(owner,local.key)).filter(x=>x.operation_id!==draft.operation_id&&!(isPlanner&&isBlockDraft(x)&&x.entry_id===draft.entry_id));
     await writeDrafts(owner,local.key,updated);return updated;
    });
    if(active.current===local)publish({...local,drafts:next});setConflict(null);
@@ -217,8 +259,8 @@ export default function OfflineWorkspace(){
    </form>
    {conflict&&<div role="alert">{fa?"تعارض با نسخهٔ سرور؛ پیش‌نویس هنوز ذخیره است.":"Server conflict; your draft is still saved."} <button type="button" onClick={()=>void discard(conflict)}>{fa?"کنار گذاشتن تغییر محلی":"Discard local change"}</button></div>}
    <ul>
-    {local.drafts.filter(d=>d.action==="create").map(d=><li key={d.task_id}>{d.title} · {fa?"در انتظار سینک":"Pending sync"}</li>)}
-    {rendered.map(task=>{const queued=local.drafts.some(d=>d.task_id===task.id);return <li key={task.id}>
+    {taskDrafts.filter(d=>d.action==="create").map(d=><li key={d.task_id}>{d.title} · {fa?"در انتظار سینک":"Pending sync"}</li>)}
+    {rendered.map(task=>{const queued=taskDrafts.some(d=>d.task_id===task.id);return <li key={task.id}>
      <label><input type="checkbox" checked={task.completed} disabled={queued||taskDetails(task).repeat!=="none"||pending.some(x=>x.taskId===task.id&&x.conflict)} onChange={()=>toggle(task)}/> {task.title}</label>
      <button type="button" disabled={queued||busy||pending.some(x=>x.taskId===task.id)} onClick={()=>editTask(task)}>{constraints?(fa?"ویرایش تسک":"Edit task"):(fa?"ویرایش عنوان":"Edit title")}</button>
      {constraints&&<div>{task.description&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{task.description}</p>}
@@ -226,7 +268,8 @@ export default function OfflineWorkspace(){
      <button type="button" disabled={queued||busy||!live.task_revisions?.[task.id]||pending.some(x=>x.taskId===task.id)} onClick={()=>{if(window.confirm(fa?"به سطل زباله منتقل شود؟":"Move to trash?"))void queueTask("trash",task)}}>{fa?"انتقال به سطل":"Move to trash"}</button>
     </li>})}
    </ul>
-   <button type="button" onClick={()=>{publish(null);clearEditor();setConflict(null)}}>{fa?"قفل کردن":"Lock"}</button></>}
+   <OfflinePlannerPanel planner={local.planner} drafts={local.drafts} tasks={rendered} fa={fa} busy={busy} onEditing={value=>{plannerEditing.current=value;}} onChange={queueBlock}/>
+   <button type="button" onClick={()=>{publish(null);clearEditor();plannerEditing.current=false;setConflict(null)}}>{fa?"قفل کردن":"Lock"}</button></>}
   {error&&<p role="alert">{error}</p>}
   <p><a href="/dashboard">{fa?"بازگشت آنلاین به داشبورد":"Return to online dashboard"}</a></p>
  </main>

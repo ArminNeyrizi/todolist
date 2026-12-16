@@ -63,7 +63,62 @@ export type OfflineTaskDraft=DraftID & (
 );
 const draftsKey=(owner:string)=>"daymark-offline-drafts-v1:"+owner;
 
-export async function readDrafts(owner:string,key:CryptoKey):Promise<OfflineTaskDraft[]>{
+export type PlannerSchedule = {title:string;day:string;start:number;end:number};
+export type OfflineBlock = PlannerSchedule & {id:string;version:number;task_id:string|null};
+export type OfflinePlanner = {owner_id:string;blocks:OfflineBlock[]};
+type BlockDraftID = {operation_id:string;entry_id:string;depends_on?:string|null};
+export type OfflineBlockDraft = BlockDraftID & (
+  {action:"block_create";schedule:PlannerSchedule;task_id:string|null} |
+  {action:"block_edit";schedule:PlannerSchedule;version:number} |
+  {action:"block_remove";version:number}
+);
+export type OfflineDraft = OfflineTaskDraft | OfflineBlockDraft;
+export const isTaskDraft = (draft:OfflineDraft):draft is OfflineTaskDraft => !("entry_id" in draft);
+export const isBlockDraft = (draft:OfflineDraft):draft is OfflineBlockDraft => "entry_id" in draft;
+const blocksKey=(owner:string)=>"daymark-offline-blocks-v1:"+owner;
+
+export async function pullPlanner(owner:string):Promise<OfflinePlanner>{
+  const response=await fetch("/api/daymark/time/offline-blocks",{cache:"no-store",signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw Error("Offline Planner copy unavailable");
+  const data=await response.json() as OfflinePlanner;
+  if(data.owner_id!==owner||!Array.isArray(data.blocks))throw Error("Planner account mismatch");
+  return data;
+}
+
+export async function readPlanner(owner:string,key:CryptoKey):Promise<OfflinePlanner|null>{
+  const raw=localStorage.getItem(blocksKey(owner));
+  if(!raw)return null;
+  const {iv,ciphertext}=JSON.parse(raw);
+  const buffer=await crypto.subtle.decrypt({name:"AES-GCM",iv:useBytes(iv),additionalData:namespace(owner+":planner")},key,useBytes(ciphertext));
+  const result=JSON.parse(new TextDecoder().decode(buffer)) as OfflinePlanner;
+  if(result.owner_id!==owner||!Array.isArray(result.blocks))throw Error("Invalid Planner snapshot");
+  return result;
+}
+
+export async function savePlanner(owner:string,state:OfflinePlanner,key:CryptoKey,activation=false){
+  if(owner!==state.owner_id)throw Error("Planner account mismatch");
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const bytes=new TextEncoder().encode(JSON.stringify(state));
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:namespace(owner+":planner")},key,bytes);
+  const current=localStorage.getItem(DEVICE_VAULT_OWNER);
+  if(current!==owner&&!(activation&&current===null))throw Error("Account changed");
+  localStorage.setItem(blocksKey(owner),JSON.stringify({iv:btoa(useBase64(iv)),ciphertext:btoa(useBase64(new Uint8Array(encrypted)))}));
+}
+
+export function projectPlanner(state:OfflinePlanner, drafts:OfflineBlockDraft[]):OfflineBlock[]{
+  const blocks=new Map(state.blocks.map(block=>[block.id,block]));
+  for(const draft of drafts){
+    const block=blocks.get(draft.entry_id);
+    if(draft.action==="block_create"){
+      if(!block)blocks.set(draft.entry_id,{...draft.schedule,id:draft.entry_id,version:1,task_id:draft.task_id});
+    }else if(draft.action==="block_edit"){
+      if(block)blocks.set(draft.entry_id,{...block,...draft.schedule,version:draft.version+1});
+    }else blocks.delete(draft.entry_id);
+  }
+  return [...blocks.values()].sort((a,b)=>a.day.localeCompare(b.day)||a.start-b.start);
+}
+
+export async function readDrafts(owner:string,key:CryptoKey):Promise<OfflineDraft[]>{
   const raw=localStorage.getItem(draftsKey(owner));
   if(!raw)return [];
   const {iv,ciphertext}=JSON.parse(raw);
@@ -72,7 +127,7 @@ export async function readDrafts(owner:string,key:CryptoKey):Promise<OfflineTask
   if(!Array.isArray(result))throw Error("Invalid local drafts");
   return result;
 }
-export async function writeDrafts(owner:string,key:CryptoKey,drafts:OfflineTaskDraft[]){
+export async function writeDrafts(owner:string,key:CryptoKey,drafts:OfflineDraft[]){
   if(localStorage.getItem(DEVICE_VAULT_OWNER)!==owner)throw Error("Account changed");
   if(!drafts.length){localStorage.removeItem(draftsKey(owner));return;}
   const iv=crypto.getRandomValues(new Uint8Array(12));

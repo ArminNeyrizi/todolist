@@ -1,5 +1,7 @@
 """Per-user time blocks, tracking records, and focus preferences."""
 from datetime import date, datetime
+from hashlib import sha256
+import json
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
@@ -9,8 +11,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_async_session
-from app.models import TodoTask, TodoProject, User
-from app.routes.todos import Color, Title, TagList
+from app.models import TodoTask, TodoProject, TodoOfflineReceipt, User
+from app.routes.todos import Color, Title, TagList, TaskDetails
 from app.team_models import TimeEntry, now
 from app.users import current_active_user
 
@@ -125,6 +127,112 @@ async def get_owned(db, entry_id, user, lock=False):
     if not entry:
         raise HTTPException(404,"Time record not found")
     return entry
+
+
+class OfflineBlockSchedule(Strict):
+    title: Title
+    day: date
+    start: int = Field(ge=0, le=1439, strict=True)
+    end: int = Field(ge=5, le=1440, strict=True)
+
+    @model_validator(mode="after")
+    def validate_interval(self):
+        if self.end - self.start < 5:
+            raise ValueError("Block must fit in one day and last at least five minutes")
+        return self
+
+    def patch(self):
+        return {"title": self.title, "date": self.day.isoformat(), "start": self.start, "duration": self.end - self.start}
+
+
+class OfflineBlockIdentity(Strict):
+    owner_id: UUID
+    operation_id: UUID
+    entry_id: UUID
+    depends_on: UUID | None = None
+
+
+class OfflineBlockCreate(OfflineBlockIdentity):
+    action: Literal["block_create"]
+    schedule: OfflineBlockSchedule
+    task_id: UUID | None = None
+
+
+class OfflineBlockEdit(OfflineBlockIdentity):
+    action: Literal["block_edit"]
+    schedule: OfflineBlockSchedule
+    version: int = Field(ge=1, strict=True)
+
+
+class OfflineBlockRemove(OfflineBlockIdentity):
+    action: Literal["block_remove"]
+    version: int = Field(ge=1, strict=True)
+
+
+OfflineBlockOperation = Annotated[OfflineBlockCreate | OfflineBlockEdit | OfflineBlockRemove, Field(discriminator="action")]
+
+
+@router.get("/offline-blocks")
+async def offline_blocks(db: Db, user: Actor):
+    rows = (await db.scalars(select(TimeEntry).where(
+        TimeEntry.user_id == user.id,
+        TimeEntry.kind == "block",
+        TimeEntry.data["repeat"].as_string() == "none",
+    ))).all()
+    # Do not place logs, settings, block notes, or private metadata in the device projection.
+    return {"owner_id": user.id, "blocks": [{
+        "id": entry.id, "version": entry.version, "title": entry.data["title"],
+        "day": entry.data["date"], "start": entry.data["start"],
+        "end": entry.data["start"] + entry.data["duration"], "task_id": entry.data.get("task_id"),
+    } for entry in rows]}
+
+
+@router.post("/offline-operations")
+async def apply_offline_block(data: OfflineBlockOperation, db: Db, user: Actor):
+    if data.owner_id != user.id:
+        raise HTTPException(403, "Pending change belongs to another account")
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    # Shared with task operations. The action and resource are hashed along with data.
+    body = json.dumps(data.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    fingerprint = sha256(body.encode()).hexdigest()
+    receipt = await db.get(TodoOfflineReceipt, (user.id, data.operation_id))
+    if receipt is not None:
+        if receipt.fingerprint != fingerprint:
+            raise HTTPException(409, "Operation ID has different content")
+        return {"applied": True, "replayed": True}
+    if data.depends_on is not None and not await db.get(TodoOfflineReceipt, (user.id, data.depends_on)):
+        raise HTTPException(409, "Previous edit has not synced")
+    if isinstance(data, OfflineBlockCreate):
+        if await db.get(TimeEntry, data.entry_id) is not None:
+            raise HTTPException(409, "Record already exists")
+        if data.task_id:
+            linked = await db.scalar(select(TodoTask).where(
+                TodoTask.user_id == user.id, TodoTask.id == data.task_id
+            ).with_for_update(read=True))
+            if linked is None or TaskDetails.model_validate(linked.details or {}).trashed_at:
+                raise HTTPException(404, "Personal task not found")
+        count = await db.scalar(select(func.count()).select_from(TimeEntry).where(TimeEntry.user_id == user.id))
+        if count >= 5000:
+            raise HTTPException(409, "Time record limit reached")
+        block = Block(**data.schedule.patch(), task_id=data.task_id)
+        db.add(TimeEntry(
+            id=data.entry_id, user_id=user.id, kind="block", data=block.model_dump(mode="json"),
+        ))
+    else:
+        entry = await get_owned(db, data.entry_id, user, True)
+        if entry.kind != "block" or entry.data.get("repeat") != "none":
+            raise HTTPException(409, "Only non-recurring Planner blocks can be changed offline")
+        if entry.version != data.version:
+            raise HTTPException(409, "Planner block changed on another device")
+        if isinstance(data, OfflineBlockRemove):
+            await db.delete(entry)
+        else:
+            entry.data = {**entry.data, **data.schedule.patch()}
+            entry.version += 1
+            entry.updated_at = now()
+    db.add(TodoOfflineReceipt(user_id=user.id, operation_id=data.operation_id, fingerprint=fingerprint))
+    await db.commit()
+    return {"applied": True, "replayed": False}
 
 
 @router.get("")
