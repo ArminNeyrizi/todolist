@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi_pagination import add_pagination
 from .schemas import UserCreate, UserRead, UserUpdate
@@ -68,6 +70,8 @@ async def api_root():
 async def health(db: AsyncSession = Depends(get_async_session)):
     try:
         await db.execute(text('SELECT 1 FROM todo_organizers LIMIT 1'))
-    except Exception:
+    except Exception as exc:
+        original = getattr(exc, "orig", exc)
+        logging.getLogger("daymark").error("Database health check failed: %s / %s / %s", type(exc).__name__, type(original).__name__, getattr(original, "sqlstate", None))
         raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "ok", "database": "ok"}
