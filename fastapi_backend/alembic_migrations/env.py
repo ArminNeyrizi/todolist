@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.models import Base
-from app.db_url import async_database_url
+from app.db_url import async_database_url, database_connect_args
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -80,7 +80,7 @@ async def run_async_migrations() -> None:
 
     """
 
-    connectable = create_async_engine(async_db_connection_url, poolclass=pool.NullPool)
+    connectable = create_async_engine(async_db_connection_url, poolclass=pool.NullPool, connect_args=database_connect_args(async_db_connection_url))
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

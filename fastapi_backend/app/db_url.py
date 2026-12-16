@@ -1,4 +1,7 @@
 """Preserve encoded credentials and adapt standard Postgres URLs to asyncpg."""
+import ssl
+
+import certifi
 from sqlalchemy.engine import URL, make_url
 
 
@@ -17,3 +20,12 @@ def async_database_url(raw: str) -> URL:
             query["ssl"] = "verify-full"
         url = url.set(query=query)
     return url
+
+
+def database_connect_args(url: URL) -> dict:
+    # asyncpg 0.29 expects ~/.postgresql/root.crt for verify-full DSNs.
+    # Serverless deployments have no home-dir certificate; use trusted CA roots
+    # while still validating the database hostname and certificate chain.
+    if url.drivername == "postgresql+asyncpg" and url.query.get("ssl") == "verify-full":
+        return {"ssl": ssl.create_default_context(cafile=certifi.where())}
+    return {}
