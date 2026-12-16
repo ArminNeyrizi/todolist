@@ -1,5 +1,7 @@
 """Authenticated Daymark workspace API; all records are scoped to the owner."""
 from datetime import date, datetime, timezone, timedelta
+from hashlib import sha256
+import json
 from calendar import monthrange
 from typing import Literal
 from uuid import UUID, uuid4
@@ -12,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_async_session
-from app.models import TodoProject, TodoTask, TodoOrganizer, User
+from app.models import TodoProject, TodoTask, TodoOrganizer, TodoOfflineReceipt, User
 from app.users import current_active_user
 
 router = APIRouter(tags=["todos"])
@@ -182,8 +184,14 @@ class TaskRead(TaskInput):
     completed_at: datetime | None
 
 
+def task_revision(task: TodoTask) -> str:
+    payload = TaskRead.model_validate(task).model_dump(mode="json")
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 class WorkspaceRead(BaseModel):
     owner_id: UUID
+    task_revisions: dict[UUID, str] = Field(default_factory=dict)
     tasks: list[TaskRead]
     projects: list[ProjectRead]
     organizer: OrganizerInput = Field(default_factory=OrganizerInput)
@@ -229,9 +237,11 @@ async def workspace(
         .order_by(TodoProject.name)
     )
     organizer = await db.get(TodoOrganizer, user.id)
+    task_rows = tasks.all()
     return WorkspaceRead(
         owner_id=user.id,
-        tasks=[TaskRead.model_validate(t) for t in tasks],
+        task_revisions={t.id: task_revision(t) for t in task_rows},
+        tasks=[TaskRead.model_validate(t) for t in task_rows],
         projects=[ProjectRead.model_validate(p) for p in projects],
         organizer=OrganizerInput.model_validate(organizer.data if organizer else {}),
     )
@@ -384,6 +394,64 @@ async def add_recurrence_if_needed(db: AsyncSession, user_id: UUID, task: TodoTa
                     details=next_details,
                 )
             )
+
+
+class OfflineOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_id: UUID
+    operation_id: UUID
+    task_id: UUID
+    action: Literal["create", "rename", "trash"]
+    title: Title | None = None
+    expected_title: Title | None = None
+    base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/offline/task-operations")
+async def offline_task_operation(
+    data: OfflineOperation,
+    db: AsyncSession = Depends(get_async_session),
+    user: User = Depends(current_active_user),
+):
+    if data.owner_id != user.id:
+        raise HTTPException(403, "Pending change belongs to another account")
+    # Serialize retries for the account on PostgreSQL; keep receipt and change
+    # in the same transaction. The receipt survives subsequent task deletion.
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    fingerprint = sha256(data.model_dump_json().encode()).hexdigest()
+    receipt = await db.get(TodoOfflineReceipt, (user.id, data.operation_id))
+    if receipt is not None:
+        if receipt.fingerprint != fingerprint:
+            raise HTTPException(409, "Operation ID has different content")
+        return {"applied": True, "replayed": True}
+    if data.action == "create":
+        if data.title is None or data.expected_title is not None or data.base_revision is not None:
+            raise HTTPException(422, "Create requires only the new title")
+        if await db.get(TodoTask, data.task_id) is not None:
+            raise HTTPException(409, "Task ID already exists")
+        db.add(TodoTask(
+            id=data.task_id, user_id=user.id, title=data.title, description="",
+            priority=4, completed=False, details={}
+        ))
+    else:
+        task = await owned_task(db, user.id, data.task_id)
+        if TaskDetails.model_validate(task.details or {}).trashed_at:
+            raise HTTPException(409, "Task is in trash")
+        if data.action == "rename":
+            if data.title is None or data.expected_title is None or data.base_revision is not None:
+                raise HTTPException(422, "Rename requires the old and new titles")
+            if task.title != data.expected_title:
+                raise HTTPException(409, "Task title changed on another device")
+            task.title = data.title
+        else:
+            if data.base_revision is None or data.title is not None or data.expected_title is not None:
+                raise HTTPException(422, "Move to trash requires the task revision")
+            if task_revision(task) != data.base_revision:
+                raise HTTPException(409, "Task changed on another device")
+            task.details = {**(task.details or {}), "trashed_at": datetime.now(timezone.utc).isoformat()}
+    db.add(TodoOfflineReceipt(user_id=user.id,operation_id=data.operation_id,fingerprint=fingerprint))
+    await db.commit()
+    return {"applied": True, "replayed": False}
 
 
 @router.delete("/tasks/{task_id}", status_code=204)

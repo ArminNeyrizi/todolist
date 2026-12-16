@@ -7,7 +7,7 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
   const joined = path.join("/");
   const isAllowed =
     (request.method === "GET" && /^(workspace|tags)$/.test(joined)) ||
-    (request.method === "POST" && /^(tasks|projects|tags)$/.test(joined)) ||
+    (request.method === "POST" && /^(tasks|projects|tags|offline\/task-operations)$/.test(joined)) ||
     (request.method === "PUT" && joined === "organizer") ||
     (request.method === "PATCH" && /^tasks\/[0-9a-f-]{36}\/completion$/i.test(joined)) ||
     (["PUT", "DELETE"].includes(request.method) && /^(tasks|projects|tags)\/[0-9a-f-]{36}$/i.test(joined));

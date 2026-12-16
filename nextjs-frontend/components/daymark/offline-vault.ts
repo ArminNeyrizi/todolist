@@ -12,7 +12,7 @@ export async function deriveVaultKey(passphrase:string,salt:Uint8Array<ArrayBuff
   return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 }
 export function personalSnapshot(state:Workspace):Workspace{
-  return {owner_id:state.owner_id,projects:[],tasks:state.tasks.filter(x=>!taskDetails(x).trashed_at).map(x=>{
+  return {owner_id:state.owner_id,task_revisions:state.task_revisions,projects:[],tasks:state.tasks.filter(x=>!taskDetails(x).trashed_at).map(x=>{
     const d=taskDetails(x);
     return {id:x.id,title:x.title,completed:x.completed,completed_at:x.completed_at,priority:x.priority,
       due_date:x.due_date,description:"",project_id:null,details:{...taskDetails(),repeat:d.repeat,completion_version:d.completion_version??null}};
@@ -41,4 +41,34 @@ export async function openVault(owner:string,passphrase:string){
 }
 export function lockOfflineDevice(){
   localStorage.removeItem(DEVICE_VAULT_OWNER);
+}
+
+export type OfflineTaskDraft={
+  operation_id:string;task_id:string;action:"create"|"rename"|"trash";
+  title?:string;expected_title?:string;base_revision?:string;
+};
+const draftsKey=(owner:string)=>"daymark-offline-drafts-v1:"+owner;
+
+export async function readDrafts(owner:string,key:CryptoKey):Promise<OfflineTaskDraft[]>{
+  const raw=localStorage.getItem(draftsKey(owner));
+  if(!raw)return [];
+  const {iv,ciphertext}=JSON.parse(raw);
+  const buffer=await crypto.subtle.decrypt({name:"AES-GCM",iv:useBytes(iv),additionalData:namespace(owner+":drafts")},key,useBytes(ciphertext));
+  const result=JSON.parse(new TextDecoder().decode(buffer));
+  if(!Array.isArray(result))throw Error("Invalid local drafts");
+  return result;
+}
+export async function writeDrafts(owner:string,key:CryptoKey,drafts:OfflineTaskDraft[]){
+  if(localStorage.getItem(DEVICE_VAULT_OWNER)!==owner)throw Error("Account changed");
+  if(!drafts.length){localStorage.removeItem(draftsKey(owner));return;}
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const bytes=new TextEncoder().encode(JSON.stringify(drafts));
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:namespace(owner+":drafts")},key,bytes);
+  if(localStorage.getItem(DEVICE_VAULT_OWNER)!==owner)throw Error("Account changed");
+  localStorage.setItem(draftsKey(owner),JSON.stringify({iv:btoa(useBase64(iv)),ciphertext:btoa(useBase64(new Uint8Array(encrypted)))}));
+}
+
+export async function withDraftLock<T>(owner:string,callback:()=>Promise<T>):Promise<T>{
+  if(!navigator.locks)throw Error("Safe multi-tab draft storage unavailable");
+  return navigator.locks.request("daymark-offline-drafts:"+owner,callback);
 }

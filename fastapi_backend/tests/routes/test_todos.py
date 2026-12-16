@@ -224,3 +224,35 @@ async def test_completion_outbox_preserves_edits_and_rejects_replay_after_undo(t
     updated = (await test_client.get("/todos/workspace", headers=headers)).json()
     assert updated["owner_id"] == owner
     assert updated["tasks"][0]["completed"] is False
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_offline_task_receipts_conflicts_and_restore_safe_trash(test_client, authenticated_user):
+    user = authenticated_user["user"]
+    headers = authenticated_user["headers"]
+    task_id = str(uuid4())
+    path = "/todos/offline/task-operations"
+    new = {"owner_id": str(user.id), "operation_id": str(uuid4()), "task_id": task_id, "action": "create", "title": "Offline draft"}
+    assert (await test_client.post(path, json={**new,"owner_id":str(uuid4())}, headers=headers)).status_code == 403
+    response = await test_client.post(path,json=new,headers=headers)
+    assert response.json() == {"applied": True, "replayed": False}
+    assert (await test_client.post(path,json=new,headers=headers)).json()["replayed"] is True
+    assert (await test_client.post(path,json={**new,"title":"Different"},headers=headers)).status_code == 409
+    state = (await test_client.get("/todos/workspace",headers=headers)).json()
+    assert len(state["tasks"]) == 1
+    old_version = state["task_revisions"][task_id]
+    assert (await test_client.put(f"/todos/tasks/{task_id}",json={"title":"Offline draft","priority":2},headers=headers)).status_code == 200
+    rename = {**new,"operation_id":str(uuid4()),"action":"rename","expected_title":"Offline draft","title":"Updated offline"}
+    assert (await test_client.post(path,json=rename,headers=headers)).status_code == 200
+    stale = {**rename,"operation_id":str(uuid4()),"title":"Stale title"}
+    assert (await test_client.post(path,json=stale,headers=headers)).status_code == 409
+    state = (await test_client.get("/todos/workspace",headers=headers)).json()
+    assert state["tasks"][0]["priority"] == 2 and state["tasks"][0]["title"] == "Updated offline"
+    move = {"owner_id":str(user.id),"operation_id":str(uuid4()),"task_id":task_id,"action":"trash","base_revision":old_version}
+    assert (await test_client.post(path,json=move,headers=headers)).status_code == 409
+    move["base_revision"]=state["task_revisions"][task_id]
+    assert (await test_client.post(path,json=move,headers=headers)).status_code == 200
+    assert (await test_client.post(path,json=move,headers=headers)).json()["replayed"] is True
+    assert (await test_client.delete(f"/todos/tasks/{task_id}",headers=headers)).status_code == 204
+    assert (await test_client.post(path,json=new,headers=headers)).json()["replayed"] is True
+    assert (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"] == []
