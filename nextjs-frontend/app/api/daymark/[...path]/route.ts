@@ -1,0 +1,26 @@
+import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
+
+const uuid="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const team="teams/"+uuid;
+const paths: Record<string, RegExp[]> = {
+  GET: [new RegExp("^(teams|time|"+team+"|"+team+"/invites|"+team+"/tasks/"+uuid+"/comments)$","i")],
+  POST: [new RegExp("^(teams|time|teams/join|"+team+"/(archive|restore|groups|projects|tasks|invites|transfer/"+uuid+"|tasks/"+uuid+"/comments))$","i")],
+  PUT: [new RegExp("^(time/"+uuid+"|"+team+"|"+team+"/(groups|projects|tasks|members)/"+uuid+")$","i")],
+  DELETE: [new RegExp("^(time/"+uuid+"|"+team+"/(members|invites)/"+uuid+")$","i")],
+};
+async function proxy(request: NextRequest, context: {params:Promise<{path:string[]}>}) {
+  const path=(await context.params).path.join("/");
+  if (!paths[request.method]?.some(pattern=>pattern.test(path))) return NextResponse.json({detail:"Not found"},{status:404});
+  if(request.method!=="GET"&&request.headers.get("origin")!==request.nextUrl.origin)return NextResponse.json({detail:"Invalid origin"},{status:403});
+  const token=(await cookies()).get("accessToken")?.value;
+  if(!token)return NextResponse.json({detail:"Sign in required"},{status:401});
+  const base=process.env.API_BASE_URL;
+  if(!base)return NextResponse.json({detail:"Backend not configured"},{status:503});
+  try {
+    const response=await fetch(base.replace(/\/$/,"")+"/"+path,{method:request.method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+      body:["POST","PUT"].includes(request.method)?await request.text():undefined,cache:"no-store",signal:AbortSignal.timeout(15000)});
+    return new NextResponse(response.status===204?null:await response.text(),{status:response.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
+  }catch{return NextResponse.json({detail:"Backend unavailable"},{status:502});}
+}
+export {proxy as GET,proxy as POST,proxy as PUT,proxy as DELETE};

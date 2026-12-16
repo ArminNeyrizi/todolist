@@ -23,7 +23,7 @@ export type SavedFilter = {id:string; name:string; priority:number; tag:string; 
 export type Organizer = {habits:Habit[]; goals:Goal[]; notes:Note[]; sessions:FocusSession[]; filters:SavedFilter[]; dailyGoal:number; dismissedReminders:string[]};
 export type Workspace = { tasks: Task[]; projects: Project[]; organizer?: Organizer };
 export type TaskInput = Omit<Task, "id" | "completed_at">;
-export type View = "today" | "inbox" | "upcoming" | "completed" | "all" | "starred" | "trash" | "board" | "planner" | "matrix" | "habits" | "goals" | "notes" | "insights" | "settings" | `project:${string}` | `date:${string}` | `tag:${string}` | `filter:${string}`;
+export type View = "today" | "inbox" | "upcoming" | "completed" | "all" | "starred" | "trash" | "board" | "planner" | "matrix" | "habits" | "goals" | "notes" | "insights" | "settings" | "time" | "teams" | `project:${string}` | `date:${string}` | `tag:${string}` | `filter:${string}`;
 export const STORAGE_KEY = "daymark-workspace-v1";
 export const blankDetails = ():TaskDetails => ({tags:[],checklist:[],time:"",estimate:0,repeat:"none",stage:"todo",starred:false,section:"",reminder:false,trashed_at:null,created_at:"",source_task_id:null});
 export const taskDetails = (task?:Task):TaskDetails => ({...blankDetails(),...task?.details});

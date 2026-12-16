@@ -2,7 +2,7 @@
 
 A personal task workspace — built for clarity and focused work. Daymark is the working name for this project.
 
-## Daymark 2.0
+## Daymark 3.0
 
 - Today, inbox, upcoming and completed views, project lists and calendar
 - Create, edit, complete, prioritize, search and delete tasks
@@ -14,6 +14,15 @@ A personal task workspace — built for clarity and focused work. Daymark is the
 - JSON backup and restore for local workspaces, CSV exports, and an installable PWA with an offline guest shell
 - Responsive interface, light/dark themes, English and Persian (RTL)
 - Local guest workspace with optional sample data; a separate, authenticated cloud workspace with FastAPI and PostgreSQL
+
+## Time management and team collaboration
+
+- Daily hourly timeline, weekly schedule, task-linked time blocks, overlapping-slot warnings, repeating blocks, skipped occurrences, drag and drop, automatic priority-based scheduling and rescheduling of unfinished blocks.
+- Configurable Pomodoro work, short and long breaks, cycle counts, auto-start, focus mode, session history, stopwatch, manual logs, daily time goals, planned-versus-tracked reports, time by project, CSV time reports and calendar ICS export.
+- Independent time record storage with version checks for authenticated accounts; guest mode retains time data in the same browser.
+- Teams and groups, shared projects, assignees, team board (to do, doing, review, done), checklist, priority, estimate, due date, comments, archive/restore and searchable task views.
+- Team owner/admin/member/viewer permissions, ownership transfer, email-bound single-use invitation codes, membership management and activity history. Invitations are copied and shared manually; SMTP is not configured. Groups organize projects and people, but all team members can view team content.
+- Shared team updates refresh every 20 seconds while the workspace is open, plus manual refresh. Task version checks reject conflicting writes. No background push service, private group memberships, file attachments, or real-time chat are included.
 
 ## Live applications
 
@@ -49,7 +58,7 @@ uv run fastapi dev app/main.py
 
 Copy `nextjs-frontend/.env.example` to `nextjs-frontend/.env.local` and set `API_BASE_URL` to the FastAPI server (for example, `http://localhost:8000`). Restart the frontend and create an account.
 
-The cloud workspace uses authenticated, owner-scoped API endpoints under `/todos`. FastAPI's interactive API docs are available at `/docs` when enabled. Cloud data is stored in an independent Neon PostgreSQL database. Guest data remains separate and is not automatically uploaded to the cloud. Native Android and Windows clients, background push notifications, email recovery, and offline cloud synchronization are not included in this release. The PWA is installable on supported devices.
+The cloud workspace uses authenticated, owner-scoped API endpoints under `/todos` and `/time`, plus membership-scoped endpoints under `/teams`. Database migration `d3a4b9c76210` is additive. If deploying with a limited database role, grant it SELECT, INSERT, UPDATE, DELETE on the ten new `dm_*` tables after running Alembic. FastAPI's interactive API docs are available at `/docs` when enabled. Cloud data is stored in an independent Neon PostgreSQL database. Guest data remains separate and is not automatically uploaded to the cloud. Native Android and Windows clients, background push notifications, email recovery, and offline cloud synchronization are not included in this release. The PWA is installable on supported devices.
 
 ## Foundation
 

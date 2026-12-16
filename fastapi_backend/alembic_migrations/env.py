@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.models import Base
+from app import team_models  # register collaboration and time metadata
 from app.db_url import async_database_url, database_connect_args
 from dotenv import load_dotenv
 
