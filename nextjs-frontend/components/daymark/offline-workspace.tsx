@@ -16,16 +16,23 @@ export default function OfflineWorkspace(){
  },[]);
  useEffect(()=>{
   if(!workspace?.owner_id)return;
+  let alive=true,checking=false;
   const reconnect=async()=>{
+   if(checking||document.visibilityState==="hidden")return;
+   checking=true;
    try{
-    if(!navigator.onLine)return;
-    const r=await fetch("/api/todo/workspace",{cache:"no-store",signal:AbortSignal.timeout(6000)});
-    if(!r.ok)return;
-    const data=await r.json();if(data.owner_id===workspace.owner_id)location.replace("/dashboard");
+    const r=await fetch("/api/todo/workspace",{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!alive||!r.ok)return;
+    const data=await r.json();
+    if(!alive)return;
+    if(data.owner_id===workspace.owner_id)location.replace("/dashboard");
     else{setWorkspace(null);setError(fa?"حساب آنلاین متفاوت است؛ نسخهٔ محلی قفل شد":"Online account differs; offline workspace locked");}
    }catch{/* stay available offline */}
+   finally{checking=false;}
   };
-  window.addEventListener("online",reconnect);return()=>window.removeEventListener("online",reconnect);
+  const id=setInterval(reconnect,4000);
+  window.addEventListener("online",reconnect);
+  return()=>{alive=false;clearInterval(id);window.removeEventListener("online",reconnect);};
  },[workspace?.owner_id,fa]);
  async function unlock(){
   if(!owner||busy)return;
