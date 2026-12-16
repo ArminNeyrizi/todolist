@@ -4,7 +4,10 @@ export type Priority = 1 | 2 | 3 | 4;
 export type Stage = "todo" | "doing";
 export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
 export type Subtask = { id: string; title: string; done: boolean };
+export type GitHubIssueRef={id:string;repository:string;number:number;url:string};
+export type CatalogTag={id:string;name:string;color:ProjectColor};
 export type TaskDetails = {
+  github_issue?:GitHubIssueRef|null;
   tags: string[]; checklist: Subtask[]; time: string; estimate: number; repeat: Repeat;
   stage: Stage; starred: boolean; section: string; reminder: boolean; reminder_minutes?: number; trashed_at: string | null;
   created_at: string; source_task_id: string | null;
@@ -20,15 +23,15 @@ export type Goal = {tags?:string[];id: string; title: string; description: strin
 export type Note = {tags?:string[];id: string; title: string; body: string; updated: string; pinned: boolean};
 export type FocusSession = {tags?:string[];id:string; task_id:string|null; title:string; minutes:number; finished:string};
 export type SavedFilter = {id:string; name:string; priority:number; tag:string; project_id:string; status:string; due:string};
-export type Organizer = {habits:Habit[]; goals:Goal[]; notes:Note[]; sessions:FocusSession[]; filters:SavedFilter[]; dailyGoal:number; dismissedReminders:string[]};
+export type Organizer = {tag_catalog?:CatalogTag[];habits:Habit[]; goals:Goal[]; notes:Note[]; sessions:FocusSession[]; filters:SavedFilter[]; dailyGoal:number; dismissedReminders:string[]};
 export type Workspace = { tasks: Task[]; projects: Project[]; organizer?: Organizer };
 export type TaskInput = Omit<Task, "id" | "completed_at">;
-export type View = "today" | "inbox" | "upcoming" | "completed" | "all" | "starred" | "trash" | "board" | "planner" | "matrix" | "habits" | "goals" | "notes" | "insights" | "settings" | "time" | "integrations" | "tags" | "teams" | `project:${string}` | `date:${string}` | `tag:${string}` | `filter:${string}`;
+export type View = "today" | "inbox" | "upcoming" | "completed" | "all" | "starred" | "trash" | "board" | "planner" | "matrix" | "habits" | "goals" | "notes" | "insights" | "settings" | "time" | "integrations" | "github" | "tags" | "teams" | `project:${string}` | `date:${string}` | `tag:${string}` | `filter:${string}`;
 export const STORAGE_KEY = "daymark-workspace-v1";
 export const blankDetails = ():TaskDetails => ({tags:[],checklist:[],time:"",estimate:0,repeat:"none",stage:"todo",starred:false,section:"",reminder:false,reminder_minutes:0,trashed_at:null,created_at:"",source_task_id:null});
 export const taskDetails = (task?:Task):TaskDetails => ({...blankDetails(),...task?.details});
 export const projectDetails = (project?:Project):ProjectDetails => ({tags:[],description:"",sections:[],starred:false,...project?.details});
-export const blankOrganizer = ():Organizer => ({habits:[],goals:[],notes:[],sessions:[],filters:[],dailyGoal:5,dismissedReminders:[]});
+export const blankOrganizer = ():Organizer => ({tag_catalog:[],habits:[],goals:[],notes:[],sessions:[],filters:[],dailyGoal:5,dismissedReminders:[]});
 export const getOrganizer = (ws:Workspace):Organizer => ({...blankOrganizer(),...ws.organizer});
 export const isTrash = (task:Task) => Boolean(task.details?.trashed_at);
 export const parseTags=(value:string):string[]=>Array.from(new Set(value.split(/[,،]/).map(s=>s.trim().replace(/^#+/,"").trim().normalize("NFC").slice(0,40)).filter(Boolean))).slice(0,12);
@@ -113,7 +116,7 @@ function validDetails(d:unknown):boolean{
   return obj(d)&&list(d.tags,12,v=>str(v,40))&&list(d.checklist,60,v=>obj(v)&&str(v.id,100)&&str(v.title,240)&&typeof v.done==="boolean")&&str(d.time,5)&&(!d.time||/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time))&&num(d.estimate,0,720)&&["none","daily","weekdays","weekly","monthly"].includes(String(d.repeat))&&["todo","doing"].includes(String(d.stage))&&typeof d.starred==="boolean"&&str(d.section,80)&&typeof d.reminder==="boolean"&&(d.reminder_minutes===undefined||num(d.reminder_minutes,0,1440))&&(d.trashed_at===null||str(d.trashed_at,60))&&str(d.created_at,60)&&(d.source_task_id===null||str(d.source_task_id,100));
 }
 function validOrganizer(o:unknown):boolean{
-  return obj(o)&&list(o.habits,100,h=>obj(h)&&validTags(h.tags)&&str(h.id,100)&&str(h.title,240)&&colors.includes(h.color as ProjectColor)&&list(h.days,5000,validDate)&&typeof h.archived==="boolean")&&
+  return obj(o)&&(o.tag_catalog===undefined||list(o.tag_catalog,300,t=>obj(t)&&str(t.id,100)&&str(t.name,40)&&colors.includes(t.color as ProjectColor)))&&list(o.habits,100,h=>obj(h)&&validTags(h.tags)&&str(h.id,100)&&str(h.title,240)&&colors.includes(h.color as ProjectColor)&&list(h.days,5000,validDate)&&typeof h.archived==="boolean")&&
     list(o.goals,100,g=>obj(g)&&validTags(g.tags)&&str(g.id,100)&&str(g.title,240)&&str(g.description)&&num(g.target,1,100000)&&num(g.progress,0,100000)&&Number(g.progress)<=Number(g.target)&&str(g.due,10)&&(!g.due||validDate(g.due))&&(g.project_id===null||str(g.project_id,100)))&&
     list(o.notes,300,n=>obj(n)&&validTags(n.tags)&&str(n.id,100)&&str(n.title,240)&&str(n.body,20000)&&str(n.updated,60)&&typeof n.pinned==="boolean")&&
     list(o.sessions,3000,s=>obj(s)&&validTags(s.tags)&&str(s.id,100)&&(s.task_id===null||str(s.task_id,100))&&str(s.title,240)&&num(s.minutes,1,720)&&str(s.finished,60)&&!Number.isNaN(Date.parse(s.finished)))&&

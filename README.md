@@ -2,6 +2,13 @@
 
 A personal task workspace — built for clarity and focused work. Daymark is the working name for this project.
 
+## Daymark 7.0
+
+- Create independent, colored tags and use them before attaching them to tasks.
+- GitHub OAuth sign-in, explicit identity linking and repository authorization; fine-grained token alternative.
+- Browse and manage GitHub issues, comments, labels and assignees; import issues as linked personal tasks.
+- [GitHub setup and API guide](docs/github.md).
+
 ## Daymark 6.0
 
 - Always-visible task date, time, alarm (up to 24 hours before), and tags.

@@ -1,4 +1,4 @@
-# Native API contract (v6)
+# Native API contract (v7)
 
 **Base URL:** `https://todolist-api-phi.vercel.app`. Local: `http://localhost:8000`. Use the direct API, **not** the Next.js `/api/daymark` proxy.
 
@@ -14,6 +14,8 @@ Contract sources: [OpenAPI JSON](openapi.json), [live OpenAPI](https://todolist-
 
 Use Keychain / Keystore-protected storage / Windows Credential Locker for credentials; never log tokens or embed secrets in code.
 
+For GitHub sign-in and issue integration, see [GitHub OAuth and API](github.md).
+
 ## Personal workspace
 
 | Method | Path | Purpose |
@@ -23,7 +25,9 @@ Use Keychain / Keystore-protected storage / Windows Credential Locker for creden
 | PUT | /todos/tasks/{id} | Replace task data |
 | DELETE | /todos/tasks/{id} | Hard delete |
 | POST / PUT / DELETE | /todos/projects or /todos/projects/{id} | Project CRUD |
-| PUT | /todos/organizer | Replace entire organizer document |
+| PUT | /todos/organizer | Replace organizer document; preserves independent catalog |
+| GET / POST | /todos/tags | Read or create standalone tag |
+| PUT / DELETE | /todos/tags/{id} | Change tag color or remove saved tag |
 
 Task create example:
 

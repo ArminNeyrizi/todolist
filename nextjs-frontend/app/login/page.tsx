@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import {GitHubLogin} from "@/components/ui/github-login";
 import {
   Card,
   CardContent,
@@ -69,6 +70,7 @@ export default function Page() {
             </div>
             <SubmitButton text="Sign In" />
             <FormError state={state} />
+            <GitHubLogin returnTo={returnTo}/>
             <Link href="/" className="text-center text-sm text-gray-500 hover:underline">Continue with local workspace</Link>
             <div className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
               Don&apos;t have an account?{" "}

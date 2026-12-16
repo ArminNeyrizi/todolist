@@ -34,3 +34,7 @@ Do not schedule alarms for completed, trashed, archived or unassigned shared tas
 PostgreSQL tables include `todo_tasks`, `todo_projects`, `todo_organizers`, `dm_time_entries`, `dm_teams`, `dm_team_*`, and integration tables. Personal metadata and time payloads use JSON; team tags and time/alarm fields use additive columns from revision `d6f8c90124b2`.
 
 Personal workspace and personal organizer are owner-only. Team memberships govern shared access; team time sheets additionally restrict unapproved records to worker/admin. Time entry/task/worklog versions are optimistic concurrency tokens; not timestamps. Personal edits, group/project updates and organizer do not currently have independent version checks. Never store another account's data in the same local cache namespace.
+
+## Independent tag library (v7)
+
+`organizer.tag_catalog` contains saved `{id,name,color}` records, including tags not yet attached to any resource. `GET/POST /todos/tags`, `PUT/DELETE /todos/tags/{id}` manage the catalog. Tag names are normalized and stable; update changes color. Removing a saved tag does not strip labels from existing records. Inferred labels remain visible. Catalog changes are independently serialized and ordinary organizer PUT preserves the stored catalog even if an older client submits a stale snapshot. Guest mode saves the same model locally. Limit: 300 catalog records.

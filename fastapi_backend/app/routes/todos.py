@@ -2,10 +2,11 @@
 from datetime import date, datetime, timezone, timedelta
 from calendar import monthrange
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
+from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, AfterValidator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, AfterValidator, field_validator
 from typing import Annotated
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +39,15 @@ class ChecklistItem(BaseModel):
     done: bool = False
 
 
+class GitHubIssueRef(BaseModel):
+    id: str = Field(pattern=r"^[0-9]{1,30}$")
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max_length=200)
+    number: int = Field(ge=1)
+    url: str = Field(pattern=r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$", max_length=300)
+
+
 class TaskDetails(BaseModel):
+    github_issue: GitHubIssueRef | None = None
     tags: TagList = Field(default_factory=list)
     checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
     time: str = Field(default="", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$|^$")
@@ -109,7 +118,28 @@ class SavedFilter(BaseModel):
     due: Literal["any", "today", "overdue", "undated"]
 
 
+class CatalogTagInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Tag
+    color: Color = "blue"
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clean_name(cls, value):
+        if not isinstance(value, str):
+            return value
+        name = normalize("NFC", value.strip().lstrip("#").strip())
+        if "," in name or "،" in name:
+            raise ValueError("A tag name cannot include commas")
+        return name
+
+
+class CatalogTag(CatalogTagInput):
+    id: UUID
+
+
 class OrganizerInput(BaseModel):
+    tag_catalog: list[CatalogTag] = Field(default_factory=list, max_length=300)
     model_config = ConfigDict(extra="forbid")
     habits: list[Habit] = Field(default_factory=list, max_length=100)
     goals: list[Goal] = Field(default_factory=list, max_length=100)
@@ -246,6 +276,8 @@ async def update_task(
     for key, value in data.model_dump().items():
         if key == "details" and "details" not in data.model_fields_set:
             continue
+        if key == "details" and "github_issue" not in data.details.model_fields_set:
+            value["github_issue"] = (task.details or {}).get("github_issue")
         setattr(task, key, value)
     details = TaskDetails.model_validate(task.details or {})
     if (
@@ -281,6 +313,7 @@ async def update_task(
             next_details.update(
                 stage="todo",
                 source_task_id=str(task.id),
+                github_issue=None,
                 created_at=datetime.now(timezone.utc).isoformat(),
             )
             next_details["checklist"] = [
@@ -370,7 +403,10 @@ async def save_organizer(
     for goal in data.goals:
         if goal.progress > goal.target:
             raise HTTPException(422, "Goal progress exceeds target")
+    # Catalog is independently managed; never overwrite it with an older client snapshot.
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     organizer = await db.get(TodoOrganizer, user.id)
+    data.tag_catalog = OrganizerInput.model_validate(organizer.data if organizer else {}).tag_catalog
     payload = data.model_dump(mode="json")
     if organizer is None:
         db.add(TodoOrganizer(user_id=user.id, data=payload))
@@ -378,3 +414,63 @@ async def save_organizer(
         organizer.data = payload
     await db.commit()
     return data
+
+
+async def catalog_locked(db, user):
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    row = await db.get(TodoOrganizer, user.id)
+    data = OrganizerInput.model_validate(row.data if row else {})
+    if row is None:
+        row = TodoOrganizer(user_id=user.id, data={})
+        db.add(row)
+    return row, data
+
+
+@router.get("/tags", response_model=list[CatalogTag])
+async def list_catalog_tags(db: AsyncSession = Depends(get_async_session),
+                            user: User = Depends(current_active_user)):
+    row = await db.get(TodoOrganizer, user.id)
+    return OrganizerInput.model_validate(row.data if row else {}).tag_catalog
+
+
+@router.post("/tags", response_model=CatalogTag, status_code=201)
+async def create_catalog_tag(data: CatalogTagInput, db: AsyncSession = Depends(get_async_session),
+                             user: User = Depends(current_active_user)):
+    row, organizer = await catalog_locked(db, user)
+    if any(t.name == data.name for t in organizer.tag_catalog):
+        raise HTTPException(409, "Tag already exists")
+    if len(organizer.tag_catalog) >= 300:
+        raise HTTPException(409, "Tag library limit reached")
+    tag = CatalogTag(id=uuid4(), **data.model_dump())
+    organizer.tag_catalog.append(tag)
+    row.data = organizer.model_dump(mode="json")
+    await db.commit()
+    return tag
+
+
+@router.put("/tags/{tag_id}", response_model=CatalogTag)
+async def update_catalog_tag(tag_id: UUID, data: CatalogTagInput,
+                             db: AsyncSession = Depends(get_async_session),
+                             user: User = Depends(current_active_user)):
+    row, organizer = await catalog_locked(db, user)
+    tag = next((t for t in organizer.tag_catalog if t.id == tag_id), None)
+    if tag is None:
+        raise HTTPException(404, "Tag not found")
+    if tag.name != data.name:
+        raise HTTPException(422, "Tag names are stable; create a new tag instead")
+    tag.color = data.color
+    row.data = organizer.model_dump(mode="json")
+    await db.commit()
+    return tag
+
+
+@router.delete("/tags/{tag_id}", status_code=204)
+async def delete_catalog_tag(tag_id: UUID, db: AsyncSession = Depends(get_async_session),
+                             user: User = Depends(current_active_user)):
+    row, organizer = await catalog_locked(db, user)
+    if not any(t.id == tag_id for t in organizer.tag_catalog):
+        raise HTTPException(404, "Tag not found")
+    organizer.tag_catalog = [t for t in organizer.tag_catalog if t.id != tag_id]
+    row.data = organizer.model_dump(mode="json")
+    await db.commit()
+    return Response(status_code=204)

@@ -12,6 +12,8 @@ from app.routes.teams import router as teams_router
 from app.routes.time import router as time_router
 from app.routes.team_work import router as team_work_router
 from app.routes.integrations import router as integrations_router
+from app.routes.github import router as github_router
+from app.routes.github_auth import router as github_auth_router
 from app.config import settings
 from app.database import get_async_session
 from sqlalchemy import text
@@ -19,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 app = FastAPI(
     title="Daymark API",
-    version="6.0.0",
+    version="7.0.0",
     generate_unique_id_function=simple_generate_unique_route_id,
     openapi_url=settings.OPENAPI_URL,
 )
@@ -67,11 +69,13 @@ app.include_router(teams_router, prefix="/teams")
 app.include_router(time_router, prefix="/time")
 app.include_router(team_work_router, prefix="/teams")
 app.include_router(integrations_router)
+app.include_router(github_router)
+app.include_router(github_auth_router)
 add_pagination(app)
 
 @app.get("/", tags=["system"])
 async def api_root():
-    return {"name": "Daymark API", "version": "6.0.0", "docs": "/docs"}
+    return {"name": "Daymark API", "version": "7.0.0", "docs": "/docs"}
 
 
 @app.get("/health", tags=["system"])

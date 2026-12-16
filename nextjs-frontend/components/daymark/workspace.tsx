@@ -6,18 +6,19 @@ import {
   ArrowDownWideNarrow, ArrowRight, ArrowUpRight, CalendarDays, CalendarClock,
   Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Command, Flag, Folder,
   Inbox, LayoutGrid, ListTodo, Menu, Moon, Pencil, Plus, Search, Sun,
-  Target, Trash2, X, LogOut, Cloud, HardDrive, MoreHorizontal, Sparkles, Star, Columns3, CalendarRange, Grid2X2, Flame, NotebookPen, ChartNoAxesCombined, Settings as SettingsIcon, Tag, SlidersHorizontal, Bell, List, Clock3, Repeat as RepeatIcon, ListChecks, Copy as CopyIcon, RotateCcw, ChevronDown, Filter, CheckSquare, Archive, Zap, Users, Timer, Plug
+  Target, Trash2, X, LogOut, Cloud, HardDrive, MoreHorizontal, Sparkles, Star, Columns3, CalendarRange, Grid2X2, Flame, NotebookPen, ChartNoAxesCombined, Settings as SettingsIcon, Tag, SlidersHorizontal, Bell, List, Clock3, Repeat as RepeatIcon, ListChecks, Copy as CopyIcon, RotateCcw, ChevronDown, Filter, CheckSquare, Archive, Zap, Users, Timer, Plug, Github
 } from "lucide-react";
 import { copy, type Copy, type Language } from "./copy";
 import { extraCopy, type ExtraCopy } from "./extra-copy";
 import { Board, Planner, Matrix, Habits, Goals, Notes, Insights, Settings, FilterFields } from "./views";
 import {
   addDays, colors, dateFromKey, dateKey, isWorkspace, matchesView, seedWorkspace,
-  STORAGE_KEY, blankDetails, taskDetails, projectDetails, getOrganizer, capture, isTrash, parseTags, taskAlarmAt, taskAlarmKey, nextOccurrence, filterMatch, type Organizer, type FocusSession, type SavedFilter, type ProjectDetails, type TaskDetails, type Repeat, type Project, type ProjectColor, type Priority, type Task, type TaskInput, type View, type Workspace
+  STORAGE_KEY, blankDetails, taskDetails, projectDetails, getOrganizer, capture, isTrash, parseTags, taskAlarmAt, taskAlarmKey, nextOccurrence, filterMatch, type Organizer, type CatalogTag, type FocusSession, type SavedFilter, type ProjectDetails, type TaskDetails, type Repeat, type Project, type ProjectColor, type Priority, type Task, type TaskInput, type View, type Workspace
 } from "./types";
 import { FocusTimer } from "./focus";
 import { TimeCenter } from "./time-center";
 import { Integrations } from "./integrations";
+import { GitHubIssues } from "./github";
 import { TagCenter, TagField, TagBadges, collectTags } from "./tags";
 import { Alarms } from "./alarms";
 import { Teams } from "./teams";
@@ -34,7 +35,7 @@ type Mode = "local" | "cloud";
 type Dialog = { type: "task"; task?: Task; draft?: Partial<TaskInput> } | { type: "project"; project?: Project } | {type:"filter"} | {type:"commands"} | {type:"reminders"} | null;
 type Sort = "priority" | "date" | "title" | "created" | "estimate";
 const emptyFilter=():SavedFilter=>({id:"",name:"",priority:0,tag:"",project_id:"",status:"any",due:"any"});
-const TOOL_VIEWS:View[]=["time","integrations","tags","teams","board","planner","matrix","habits","goals","notes","insights","settings"];
+const TOOL_VIEWS:View[]=["time","integrations","github","tags","teams","board","planner","matrix","habits","goals","notes","insights","settings"];
 const EMPTY: Workspace = { tasks: [], projects: [] };
 const safeStorage = {
   get(key: string) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -137,6 +138,7 @@ function TaskForm({ task, draft, projects, defaults, t, e, lang, suggestions, bu
   const set=(patch:Partial<TaskDetails>)=>setDetails(prev=>({...prev,...patch}));
   const addStep=()=>{if(!step.trim()||details.checklist.length>=60)return;set({checklist:[...details.checklist,{id:crypto.randomUUID(),title:step.trim().slice(0,240),done:false}]});setStep("")};
   return <form className="dm-form" onSubmit={ev => { ev.preventDefault(); if (title.trim()) void onSubmit({title:title.trim(),description:description.trim(),due_date:due||null,project_id:project||null,priority,completed:task?.completed??draft?.completed??false,details:{...details,tags:parseTags(tags),section:projectDetails(p).sections.includes(details.section)?details.section:"",reminder:details.reminder&&!!due&&!!details.time}}); }}>
+    {task?.details?.github_issue&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(task.details.github_issue.url)&&<a className="dm-github-source" href={task.details.github_issue.url} target="_blank" rel="noopener noreferrer"><Github size={16}/>{task.details.github_issue.repository} #{task.details.github_issue.number}<ArrowUpRight size={14}/></a>}
     <label>{t.title}<input autoFocus required maxLength={240} placeholder={t.title} value={title} onChange={ev=>setTitle(ev.target.value)} /></label>
     <label>{t.description}<textarea rows={3} maxLength={4000} placeholder={t.description} value={description} onChange={ev=>setDescription(ev.target.value)} /></label>
     <div className="dm-form-columns">
@@ -193,7 +195,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   const activeProject=view.startsWith("project:")?ws.projects.find(p=>p.id===view.slice(8)):undefined;
   const savedFilter=view.startsWith("filter:")?organizer.filters.find(f=>f.id===view.slice(7)):undefined;
   const searchActive=!!query.trim(),isTool=(TOOL_VIEWS.includes(view)||view.startsWith("tag:"))&&!searchActive;
-  const title=searchActive?t.search:view==="time"?(lang==="fa"?"مدیریت زمان":"Time planner"):view==="teams"?(lang==="fa"?"تیم‌ها":"Teams"):view==="integrations"?(lang==="fa"?"اتصال‌ها و هوش مصنوعی":"Integrations & AI"):view==="tags"?(lang==="fa"?"مرکز تگ‌ها":"Tags"):activeProject?.name??savedFilter?.name??(view.startsWith("date:")?formatDate(view.slice(5),lang,{weekday:"long"}):view.startsWith("tag:")?"#"+view.slice(4):e[view as keyof ExtraCopy]??t[view as keyof Copy] as string??t.all);
+  const title=searchActive?t.search:view==="time"?(lang==="fa"?"مدیریت زمان":"Time planner"):view==="teams"?(lang==="fa"?"تیم‌ها":"Teams"):view==="github"?"GitHub Issues":view==="integrations"?(lang==="fa"?"اتصال‌ها و هوش مصنوعی":"Integrations & AI"):view==="tags"?(lang==="fa"?"مرکز تگ‌ها":"Tags"):activeProject?.name??savedFilter?.name??(view.startsWith("date:")?formatDate(view.slice(5),lang,{weekday:"long"}):view.startsWith("tag:")?"#"+view.slice(4):e[view as keyof ExtraCopy]??t[view as keyof Copy] as string??t.all);
   const defaults={due_date:view==="today"?today:view.startsWith("date:")?view.slice(5):view==="upcoming"?dateKey(addDays(now,1)):null,project_id:activeProject?.id??null};
   const announce=useCallback((message:string)=>{setToast(message);if(toastTimeout.current)clearTimeout(toastTimeout.current);toastTimeout.current=setTimeout(()=>setToast(""),4000)},[]);
   function setWorkspace(next:Workspace){
@@ -209,11 +211,11 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
       else {let old:unknown;const raw=safeStorage.get(STORAGE_KEY);try{old=JSON.parse(raw||"null")}catch{old=null}
         if(raw&&!isWorkspace(old))throw new Error("Invalid storage");state=isWorkspace(old)?old:seedWorkspace(deviceNow);
         safeStorage.set(STORAGE_KEY,JSON.stringify(state));}
-      wsRef.current=state;setWs(state);setReady(true);if(new URLSearchParams(location.search).has("integration"))setView("integrations");
+      wsRef.current=state;setWs(state);setReady(true);const integration=new URLSearchParams(location.search).get("integration");if(integration)setView(integration.startsWith("github")?"github":"integrations");
     }catch{setLoadError(true)}
   },[mode]);
   useEffect(()=>{const id=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(id)},[load]);
-  useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects};wsRef.current=next;setWs(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy]);
+  useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects,organizer:{...getOrganizer(before),tag_catalog:state.organizer?.tag_catalog??[]}};wsRef.current=next;setWs(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy]);
   useEffect(()=>{const id=window.setInterval(()=>setNow(new Date()),15000);return()=>{clearInterval(id);if(toastTimeout.current)clearTimeout(toastTimeout.current)}},[]);
   useEffect(()=>{
     if(mode!=="local")return;
@@ -240,6 +242,20 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
     if(!setWorkspace({...wsRef.current,organizer:next}))return;
     if(mode==="cloud")organizerQueue.current=organizerQueue.current.then(async()=>{await api("organizer","PUT",next)}).catch(()=>{announce(t.saveError)});
   }
+  async function mutateCatalog(action:"create"|"update"|"delete",name:string,color:ProjectColor,tag?:CatalogTag){
+    const current=getOrganizer(wsRef.current).tag_catalog??[];
+    if(action==="create"&&current.some(t=>t.name===name))throw Error(lang==="fa"?"تگ تکراری است.":"Tag already exists");
+    if(action==="create"&&current.length>=300)throw Error(lang==="fa"?"ظرفیت کتابخانه پر است.":"Tag library limit reached");
+    let result:CatalogTag|undefined;
+    if(mode==="cloud"){
+      if(action==="delete")await api("tags/"+tag!.id,"DELETE");
+      else result=await api<CatalogTag>(action==="create"?"tags":"tags/"+tag!.id,action==="create"?"POST":"PUT",{name,color});
+    }else if(action!=="delete")result={id:tag?.id??crypto.randomUUID(),name,color};
+    const latest=getOrganizer(wsRef.current),catalog=latest.tag_catalog??[];
+    const next=action==="create"?[...catalog,result!]:action==="delete"?catalog.filter(t=>t.id!==tag!.id):catalog.map(t=>t.id===tag!.id?result!:t);
+    if(!setWorkspace({...wsRef.current,organizer:{...latest,tag_catalog:next}}))throw Error(t.saveError);
+    announce(lang==="fa"?"کتابخانه تگ به‌روز شد.":"Tag library updated");
+  }
   function addSession(session:FocusSession){const orig=getOrganizer(wsRef.current);if(orig.sessions.some(s=>s.id===session.id))return;changeOrganizer({...orig,sessions:[...orig.sessions,{...session,tags:taskDetails(wsRef.current.tasks.find(t=>t.id===session.task_id)).tags}].slice(-3000)});announce(e.sessionRecorded)}
   async function persistTask(input:TaskInput, existing?:Task):Promise<Task>{
     let d={...blankDetails(),...input.details,created_at:input.details?.created_at||existing?.details?.created_at||new Date().toISOString()};
@@ -255,7 +271,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
     const saved:Task={...prepared,id:existing?.id??crypto.randomUUID(),completed_at:input.completed?(existing?.completed_at??new Date().toISOString()):null};
     const tasks=existing?wsRef.current.tasks.map(x=>x.id===saved.id?saved:x):[...wsRef.current.tasks,saved];
     if(recurring&&!tasks.some(task=>taskDetails(task).source_task_id===saved.id)){
-      const due=nextOccurrence(saved.due_date,d.repeat,new Date());if(due)tasks.push({...saved,id:crypto.randomUUID(),due_date:due,completed:false,completed_at:null,details:{...d,stage:"todo",source_task_id:saved.id,created_at:new Date().toISOString(),checklist:d.checklist.map(x=>({...x,done:false}))}});
+      const due=nextOccurrence(saved.due_date,d.repeat,new Date());if(due)tasks.push({...saved,id:crypto.randomUUID(),due_date:due,completed:false,completed_at:null,details:{...d,stage:"todo",source_task_id:saved.id,github_issue:null,created_at:new Date().toISOString(),checklist:d.checklist.map(x=>({...x,done:false}))}});
     }
     if(!setWorkspace({...wsRef.current,tasks}))throw new Error("Storage unavailable");
     return saved;
@@ -322,7 +338,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   const sampleExists=mode==="local"&&(ws.tasks.some(t=>t.id.startsWith("sample-"))||ws.projects.some(p=>p.id.startsWith("sample-"))||organizer.habits.some(h=>h.id.startsWith("sample-"))||organizer.goals.some(g=>g.id.startsWith("sample-"))||organizer.notes.some(n=>n.id.startsWith("sample-")));
   function clearSamples(){if(!window.confirm(t.clearConfirm))return;const state=wsRef.current,org=getOrganizer(state),keep=(x:{id:string})=>!x.id.startsWith("sample-");setWorkspace({...state,tasks:state.tasks.filter(keep).map(task=>task.project_id?.startsWith("sample-")?{...task,project_id:null}:task),projects:state.projects.filter(keep),organizer:{...org,habits:org.habits.filter(keep),goals:org.goals.filter(keep).map(g=>g.project_id?.startsWith("sample-")?{...g,project_id:null}:g),notes:org.notes.filter(keep)}});go("today")}
   const nav=[{key:"today",label:t.today,Icon:CalendarDays},{key:"inbox",label:t.inbox,Icon:Inbox},{key:"upcoming",label:t.upcoming,Icon:CalendarClock},{key:"all",label:t.all,Icon:LayoutGrid},{key:"starred",label:e.starred,Icon:Star},{key:"completed",label:t.completed,Icon:CheckCheck},{key:"trash",label:e.trash,Icon:Trash2}] as const;
-  const toolsNav=[{key:"time",label:lang==="fa"?"مدیریت زمان":"Time planner",Icon:Timer},{key:"teams",label:lang==="fa"?"تیم‌ها":"Teams",Icon:Users},{key:"integrations",label:lang==="fa"?"اتصال‌ها و AI":"Integrations & AI",Icon:Plug},{key:"tags",label:lang==="fa"?"تگ‌ها":"Tags",Icon:Tag},{key:"board",label:e.board,Icon:Columns3},{key:"planner",label:e.planner,Icon:CalendarRange},{key:"matrix",label:e.matrix,Icon:Grid2X2},{key:"habits",label:e.habits,Icon:Flame},{key:"goals",label:e.goals,Icon:Target},{key:"notes",label:e.notes,Icon:NotebookPen},{key:"insights",label:e.insights,Icon:ChartNoAxesCombined},{key:"settings",label:e.settings,Icon:SettingsIcon}] as const;
+  const toolsNav=[{key:"time",label:lang==="fa"?"مدیریت زمان":"Time planner",Icon:Timer},{key:"teams",label:lang==="fa"?"تیم‌ها":"Teams",Icon:Users},{key:"integrations",label:lang==="fa"?"اتصال‌ها و AI":"Integrations & AI",Icon:Plug},{key:"github",label:"GitHub Issues",Icon:Github},{key:"tags",label:lang==="fa"?"تگ‌ها":"Tags",Icon:Tag},{key:"board",label:e.board,Icon:Columns3},{key:"planner",label:e.planner,Icon:CalendarRange},{key:"matrix",label:e.matrix,Icon:Grid2X2},{key:"habits",label:e.habits,Icon:Flame},{key:"goals",label:e.goals,Icon:Target},{key:"notes",label:e.notes,Icon:NotebookPen},{key:"insights",label:e.insights,Icon:ChartNoAxesCombined},{key:"settings",label:e.settings,Icon:SettingsIcon}] as const;
   const toggleSelected=(id:string)=>setSelected(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next});
   function row(task:Task){
     const project=ws.projects.find(p=>p.id===task.project_id),d=taskDetails(task),trashed=isTrash(task);
@@ -379,9 +395,9 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
         <div className="dm-page-intro"><div><p className="dm-date-line"><span className="dm-live-dot"/>{formatDate(today,lang,{weekday:"long",month:"long",year:"numeric"})}</p><h1>{title}</h1></div><div className="dm-intro-actions">{activeProject&&<button className="dm-icon dm-border-button" title={t.editProject} aria-label={t.editProject} onClick={()=>setDialog({type:"project",project:activeProject})}><Pencil size={17}/></button>}{savedFilter&&<button className="dm-icon dm-border-button" title={e.deleteFilter} onClick={()=>{changeOrganizer({...organizer,filters:organizer.filters.filter(f=>f.id!==savedFilter.id)});go("all")}}><Trash2 size={17}/></button>}{!isTool&&view!=="trash"&&<button className="dm-secondary dm-intro-add" disabled={!ready} onClick={()=>newTask()}><Plus size={18}/>{t.addTask}</button>}</div></div>
         {loadError?<div className="dm-panel dm-empty"><Inbox size={30}/><strong>{t.loadError}</strong><button className="dm-secondary" onClick={()=>void load()}>{t.retry}</button></div>:!ready?<div className="dm-panel dm-empty"><span className="dm-spinner"/><strong>{t.loading}</strong></div>:canShowTools?<>
           {view==="time"&&<TimeCenter store={timeStore} tasks={liveTasks} projects={ws.projects} sessions={organizer.sessions} lang={lang} now={now} announce={announce} onFocus={setFocusId} incoming={incomingTime} onIncomingConsumed={()=>setIncomingTime(null)} onTask={draft=>setDialog({type:"task",draft})}/>}
-          {(view==="tags"||view.startsWith("tag:"))&&<TagCenter ws={ws} organizer={organizer} store={timeStore} lang={lang} selected={view.startsWith("tag:")?view.slice(4):""} onSelect={tag=>go(tag?`tag:${tag}`:"tags")} onTask={task=>setDialog({type:"task",task})} onProject={project=>setDialog({type:"project",project})} onGo={go} onTaskTags={(task,tags)=>void patchTask(task,{}, {tags})} onProjectTags={(project,tags)=>void saveProject(project.name,project.color,{...projectDetails(project),tags},project,true)} onOrganizer={changeOrganizer}/>}
-          {view==="integrations"&&<Integrations cloud={mode==="cloud"} store={timeStore} lang={lang}/>}
-          {view==="teams"&&<Teams mode={mode} cloudAvailable={cloudAvailable} lang={lang} announce={announce} onPlan={task=>{setIncomingTime(task);go("time")}}/>}
+          {(view==="tags"||view.startsWith("tag:"))&&<TagCenter ws={ws} organizer={organizer} store={timeStore} lang={lang} selected={view.startsWith("tag:")?view.slice(4):""} onSelect={tag=>go(tag?`tag:${tag}`:"tags")} onTask={task=>setDialog({type:"task",task})} onProject={project=>setDialog({type:"project",project})} onGo={go} onTaskTags={(task,tags)=>void patchTask(task,{}, {tags})} onProjectTags={(project,tags)=>void saveProject(project.name,project.color,{...projectDetails(project),tags},project,true)} onOrganizer={changeOrganizer} onCatalogCreate={(name,color)=>mutateCatalog("create",name,color)} onCatalogUpdate={(tag,color)=>mutateCatalog("update",tag.name,color,tag)} onCatalogDelete={tag=>mutateCatalog("delete",tag.name,tag.color,tag)}/>}
+          {view==="integrations"&&<Integrations cloud={mode==="cloud"} store={timeStore} lang={lang} onGitHub={()=>go("github")}/>}
+          {view==="github"&&<GitHubIssues cloud={mode==="cloud"} lang={lang} projects={ws.projects} tasks={ws.tasks} onImported={task=>{setWorkspace({...wsRef.current,tasks:wsRef.current.tasks.some(t=>t.id===task.id)?wsRef.current.tasks.map(t=>t.id===task.id?task:t):[...wsRef.current.tasks,task]});announce(lang==="fa"?"Issue به تسک تبدیل شد.":"Issue imported")}} onTask={task=>setDialog({type:"task",task})}/>}{view==="teams"&&<Teams mode={mode} cloudAvailable={cloudAvailable} lang={lang} announce={announce} onPlan={task=>{setIncomingTime(task);go("time")}}/>}
           {view==="board"&&<Board {...taskViewProps} tasks={liveTasks} onStage={stageTask} onAdd={stage=>newTask({completed:stage==="done",details:{...blankDetails(),stage:stage==="doing"?"doing":"todo"}})}/>}
           {view==="planner"&&<Planner {...taskViewProps} tasks={liveTasks} now={now} lang={lang} onSchedule={(task,date)=>void patchTask(task,{due_date:date})} onAdd={date=>newTask({due_date:date})}/>}
           {view==="matrix"&&<Matrix {...taskViewProps} tasks={liveTasks} now={now}/>}

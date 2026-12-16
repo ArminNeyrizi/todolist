@@ -1,13 +1,13 @@
 "use client";
 import {useEffect,useState} from "react";
-import {Bot,CalendarDays,Code2,Copy,ExternalLink,KeyRound,Link2,Plug,Send,ShieldCheck,Trash2} from "lucide-react";
+import {Bot,CalendarDays,Github,Code2,Copy,ExternalLink,KeyRound,Link2,Plug,Send,ShieldCheck,Trash2} from "lucide-react";
 import {daymarkApi,initialBlock,type TimeStore} from "./time-data";
 import {dateKey} from "./types";
 import Link from "next/link";
 
 type Config={mcp_url:string;api_url:string;configured:{google:boolean;telegram:boolean;assistant:boolean};connected:string[];keys:{id:string;name:string;scopes:string[];expires_at:string;active:boolean}[]};
 type Event={id:string;title:string;start:{dateTime?:string;date?:string};end:{dateTime?:string;date?:string}};
-export function Integrations({cloud,store,lang}:{cloud:boolean;store:TimeStore;lang:"en"|"fa"}){
+export function Integrations({cloud,store,lang,onGitHub}:{cloud:boolean;store:TimeStore;lang:"en"|"fa";onGitHub:()=>void}){
  const tr=(en:string,fa:string)=>lang==="fa"?fa:en;
  const [info,setInfo]=useState<Config|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[name,setName]=useState(""),[write,setWrite]=useState(false),[token,setToken]=useState(""),[events,setEvents]=useState<Event[]>([]),[block,setBlock]=useState(""),[prompt,setPrompt]=useState(""),[context,setContext]=useState(false),[answer,setAnswer]=useState(""),[link,setLink]=useState(""),[notice,setNotice]=useState("");
  const refresh=async()=>setInfo(await daymarkApi<Config>("integrations"));
@@ -19,6 +19,7 @@ export function Integrations({cloud,store,lang}:{cloud:boolean;store:TimeStore;l
  return <div className="dm-tool-view dm-integrations"><div className="dm-integrations-hero"><span className="dm-integration-mark"><Plug size={26}/></span><div><h2>{tr("Your tools, connected.","همه ابزارها، یک فضای کاری.")}</h2><p>{tr("Connect agents, calendars and messaging without giving away your password.","اتصال ایجنت‌ها، تقویم و پیام‌رسان‌ها بدون اشتراک رمز عبور.")}</p></div><ShieldCheck size={30}/></div>
  {error&&<div className="d3-error" role="alert">{error}</div>}{notice&&<div role="status" className="dm-panel dm-integration-notice">{notice}</div>}
  {!info?<section className="dm-panel">{tr("Loading connections…","بارگذاری اتصال‌ها…")}<button className="dm-secondary" onClick={()=>void run(refresh)}>{tr("Refresh","تازه‌سازی")}</button></section>:<>
+ <section className="dm-panel dm-integration-card"><div className="dm-integration-head"><span className="dm-provider-icon"><Github/></span><div><h3>GitHub Issues</h3><p>{tr("Manage repositories, issues, and import tasks","مدیریت ریپازیتوری‌ها، Issue و وارد کردن تسک‌ها")}</p></div><span className={"dm-connection-status "+(info.connected.includes("github")?"ready":"")}>{info.connected.includes("github")?tr("Connected","متصل"):tr("Available","آماده")}</span></div><button className="dm-primary" onClick={onGitHub}>{tr("Manage GitHub","مدیریت GitHub")}</button></section>
  <section className="dm-panel dm-integration-card"><div className="dm-integration-head"><span className="dm-provider-icon"><Code2/></span><div><h3>MCP & REST API</h3><p>{tr("ChatGPT, agents, n8n and custom applications","ChatGPT، ایجنت‌ها، n8n و برنامه‌های سفارشی")}</p></div><span className="dm-connection-status ready">{tr("Available","آماده")}</span></div>
  <label>{tr("MCP server address","آدرس سرور MCP")}<div className="dm-copy-field"><code dir="ltr">{info.mcp_url}</code><button className="dm-icon" aria-label="Copy MCP URL" onClick={()=>void copy(info.mcp_url)}><Copy size={17}/></button></div></label>
  <div className="dm-copy-field"><code dir="ltr">{info.api_url}/tools</code><button className="dm-icon" aria-label="Copy REST URL" onClick={()=>void copy(info.api_url+"/tools")}><Copy size={17}/></button></div>

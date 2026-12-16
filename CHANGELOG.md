@@ -7,6 +7,13 @@ frontend TypeScript client, `nextjs-frontend`.
     The backend and the frontend are versioned together, that is, they have the same version number.
     When you update the backend, you should also update the frontend to the same version.
 
+## Daymark 7.0 — December 16, 2026
+
+- Independent personal tag library with color metadata and dedicated CRUD.
+- GitHub OAuth login, explicit account linking and scoped GitHub issue management.
+- Import GitHub issues as personal tasks by stable source ID; no duplicate imports.
+- Additive JSON model changes; no database migration required.
+
 ## Daymark 6.0 — December 16, 2026
 
 - Resource-wide tags and a personal tag center.

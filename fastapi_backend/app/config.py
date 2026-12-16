@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
 
     PUBLIC_API_URL: str = "https://todolist-api-phi.vercel.app"
+    GITHUB_CLIENT_ID: str | None = None
+    GITHUB_CLIENT_SECRET: str | None = None
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
     TELEGRAM_BOT_TOKEN: str | None = None

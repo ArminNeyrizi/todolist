@@ -69,6 +69,7 @@ nav:
       - Android, Windows, iOS: native-development.md
       - Testing & releases: testing-release.md
       - Integrations: integrations.md
+      - GitHub: github.md
   - Get Started: get-started.md
   - Additional Settings: additional-settings.md
   - Technology Selection: technology-selection.md

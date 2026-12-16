@@ -91,6 +91,7 @@ class KeyInput(BaseModel):
 
 def providers():
     return {
+        "github": True,
         "google": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
         "telegram": bool(settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_BOT_USERNAME and settings.TELEGRAM_WEBHOOK_SECRET),
         "assistant": bool(settings.OPENAI_API_KEY),
@@ -235,7 +236,7 @@ async def mcp(request: Request, db: Db):
         requested = params.get("protocolVersion")
         version = requested if requested in ("2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18"
         return reply({"protocolVersion": version, "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "daymark", "version": "6.0.0"}})
+                      "serverInfo": {"name": "daymark", "version": "7.0.0"}})
     if method == "ping":
         return reply({})
     if method == "tools/list":
@@ -609,7 +610,7 @@ async def telegram_webhook(request: Request, db: Db):
 
 
 @router.delete("/integrations/providers/{provider}", status_code=204)
-async def disconnect(provider: Literal["google", "telegram"], db: Db, user: Actor):
+async def disconnect(provider: Literal["google", "telegram", "github"], db: Db, user: Actor):
     link = await provider_link(db, user, provider)
     if link:
         await db.delete(link)

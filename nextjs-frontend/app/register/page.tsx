@@ -14,6 +14,7 @@ import { register } from "@/components/actions/register-action";
 import { useActionState } from "react";
 import { SubmitButton } from "@/components/ui/submitButton";
 import Link from "next/link";
+import {GitHubLogin} from "@/components/ui/github-login";
 import { FieldError, FormError } from "@/components/ui/FormError";
 
 export default function Page() {
@@ -67,6 +68,7 @@ export default function Page() {
             </div>
             <SubmitButton text="Sign Up" />
             <FormError state={state} />
+            <GitHubLogin/>
             <div className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
               <Link
                 href="/login"

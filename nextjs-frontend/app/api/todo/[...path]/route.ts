@@ -6,10 +6,10 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
   const { path } = await context.params;
   const joined = path.join("/");
   const isAllowed =
-    (request.method === "GET" && joined === "workspace") ||
-    (request.method === "POST" && /^(tasks|projects)$/.test(joined)) ||
+    (request.method === "GET" && /^(workspace|tags)$/.test(joined)) ||
+    (request.method === "POST" && /^(tasks|projects|tags)$/.test(joined)) ||
     (request.method === "PUT" && joined === "organizer") ||
-    (["PUT", "DELETE"].includes(request.method) && /^(tasks|projects)\/[0-9a-f-]{36}$/i.test(joined));
+    (["PUT", "DELETE"].includes(request.method) && /^(tasks|projects|tags)\/[0-9a-f-]{36}$/i.test(joined));
   if (!isAllowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   // Cookie-based mutations must originate from this application.
   if (request.method !== "GET" && request.headers.get("origin") !== request.nextUrl.origin) {
