@@ -33,7 +33,7 @@ export async function login(prevState: unknown, formData: FormData) {
     if (error) {
       return { server_validation_error: getErrorMessage(error) };
     }
-    (await cookies()).set("accessToken", data.access_token);
+    (await cookies()).set("accessToken", data.access_token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" });
   } catch (err) {
     console.error("Login error:", err);
     return {

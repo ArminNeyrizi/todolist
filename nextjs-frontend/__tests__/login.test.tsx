@@ -38,7 +38,7 @@ describe("login action", () => {
     });
 
     expect(cookies).toHaveBeenCalled();
-    expect(mockSet).toHaveBeenCalledWith("accessToken", "1245token");
+    expect(mockSet).toHaveBeenCalledWith("accessToken", "1245token", expect.objectContaining({ httpOnly: true, sameSite: "lax", path: "/" }));
   });
 
   it("should should return an error if the server validation fails", async () => {
