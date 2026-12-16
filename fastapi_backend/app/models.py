@@ -85,6 +85,15 @@ class TodoTask(Base):
     )
 
 
+class TodoOfflineReceipt(Base):
+    __tablename__ = "todo_offline_receipts"
+    user_id = Column(
+        UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    operation_id = Column(UUID(as_uuid=True), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+
+
 class TodoOrganizer(Base):
     __tablename__ = "todo_organizers"
     user_id = Column(
