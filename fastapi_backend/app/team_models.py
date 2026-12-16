@@ -190,3 +190,15 @@ class TeamMessage(Base):
     pinned = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (Index("ix_dm_messages_team_time", "team_id", "created_at"),)
+
+
+class IntegrationRecord(Base):
+    """Hashed credentials and short-lived authorization grants; no raw bearer secrets."""
+    __tablename__ = "dm_integrations"
+    id = Column(String(64), primary_key=True)
+    user_id = Column(GUID(), ForeignKey("user.id", ondelete="CASCADE"), nullable=True)
+    kind = Column(String(24), nullable=False)
+    data = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    expires_at = Column(DateTime(timezone=True))
+    __table_args__ = (Index("ix_dm_integrations_owner", "user_id", "kind"),)

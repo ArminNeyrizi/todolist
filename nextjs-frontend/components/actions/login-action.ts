@@ -40,5 +40,6 @@ export async function login(prevState: unknown, formData: FormData) {
       server_error: "An unexpected error occurred. Please try again later.",
     };
   }
-  redirect("/dashboard");
+  const returnTo = String(formData.get("return_to")||"");
+  redirect(/^\/authorize\?ticket=[A-Za-z0-9_-]{43}$/.test(returnTo)?returnTo:"/dashboard");
 }

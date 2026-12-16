@@ -6,7 +6,7 @@ import {
   ArrowDownWideNarrow, ArrowRight, ArrowUpRight, CalendarDays, CalendarClock,
   Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Command, Flag, Folder,
   Inbox, LayoutGrid, ListTodo, Menu, Moon, Pencil, Plus, Search, Sun,
-  Target, Trash2, X, LogOut, Cloud, HardDrive, MoreHorizontal, Sparkles, Star, Columns3, CalendarRange, Grid2X2, Flame, NotebookPen, ChartNoAxesCombined, Settings as SettingsIcon, Tag, SlidersHorizontal, Bell, List, Clock3, Repeat as RepeatIcon, ListChecks, Copy as CopyIcon, RotateCcw, ChevronDown, Filter, CheckSquare, Archive, Zap, Users, Timer
+  Target, Trash2, X, LogOut, Cloud, HardDrive, MoreHorizontal, Sparkles, Star, Columns3, CalendarRange, Grid2X2, Flame, NotebookPen, ChartNoAxesCombined, Settings as SettingsIcon, Tag, SlidersHorizontal, Bell, List, Clock3, Repeat as RepeatIcon, ListChecks, Copy as CopyIcon, RotateCcw, ChevronDown, Filter, CheckSquare, Archive, Zap, Users, Timer, Plug
 } from "lucide-react";
 import { copy, type Copy, type Language } from "./copy";
 import { extraCopy, type ExtraCopy } from "./extra-copy";
@@ -17,19 +17,22 @@ import {
 } from "./types";
 import { FocusTimer } from "./focus";
 import { TimeCenter } from "./time-center";
+import { Integrations } from "./integrations";
+import { Alarms } from "./alarms";
 import { Teams } from "./teams";
-import { useTimeWorkspace, occurs, clock } from "./time-data";
+import { useTimeWorkspace } from "./time-data";
 import type { TeamTask } from "./team-data";
 import { PwaControls } from "./pwa";
 import { logout } from "@/components/actions/logout-action";
 import "./workspace.css";
 import "./v3.css";
+import "./v5.css";
 
 type Mode = "local" | "cloud";
 type Dialog = { type: "task"; task?: Task; draft?: Partial<TaskInput> } | { type: "project"; project?: Project } | {type:"filter"} | {type:"commands"} | {type:"reminders"} | null;
 type Sort = "priority" | "date" | "title" | "created" | "estimate";
 const emptyFilter=():SavedFilter=>({id:"",name:"",priority:0,tag:"",project_id:"",status:"any",due:"any"});
-const TOOL_VIEWS:View[]=["time","teams","board","planner","matrix","habits","goals","notes","insights","settings"];
+const TOOL_VIEWS:View[]=["time","integrations","teams","board","planner","matrix","habits","goals","notes","insights","settings"];
 const EMPTY: Workspace = { tasks: [], projects: [] };
 const safeStorage = {
   get(key: string) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -177,13 +180,13 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   const [filterOpen,setFilterOpen]=useState(false),[filterName,setFilterName]=useState(""),[display,setDisplay]=useState<"list"|"board">("list");
   const [selecting,setSelecting]=useState(false),[selected,setSelected]=useState<Set<string>>(new Set()),[command,setCommand]=useState("");
   const inputRef=useRef<HTMLInputElement>(null),toastTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
-  const inflight=useRef(false), organizerQueue=useRef(Promise.resolve()),notified=useRef(new Set<string>());
+  const inflight=useRef(false), organizerQueue=useRef(Promise.resolve());
   const t=copy[lang],e=extraCopy[lang],today=dateKey(now),organizer=getOrganizer(ws),liveTasks=ws.tasks.filter(task=>!isTrash(task));
   const tags=Array.from(new Set(liveTasks.flatMap(task=>taskDetails(task).tags))).sort();
   const activeProject=view.startsWith("project:")?ws.projects.find(p=>p.id===view.slice(8)):undefined;
   const savedFilter=view.startsWith("filter:")?organizer.filters.find(f=>f.id===view.slice(7)):undefined;
   const searchActive=!!query.trim(),isTool=TOOL_VIEWS.includes(view)&&!searchActive;
-  const title=searchActive?t.search:view==="time"?(lang==="fa"?"مدیریت زمان":"Time planner"):view==="teams"?(lang==="fa"?"تیم‌ها":"Teams"):activeProject?.name??savedFilter?.name??(view.startsWith("date:")?formatDate(view.slice(5),lang,{weekday:"long"}):view.startsWith("tag:")?"#"+view.slice(4):e[view as keyof ExtraCopy]??t[view as keyof Copy] as string??t.all);
+  const title=searchActive?t.search:view==="time"?(lang==="fa"?"مدیریت زمان":"Time planner"):view==="teams"?(lang==="fa"?"تیم‌ها":"Teams"):view==="integrations"?(lang==="fa"?"اتصال‌ها و هوش مصنوعی":"Integrations & AI"):activeProject?.name??savedFilter?.name??(view.startsWith("date:")?formatDate(view.slice(5),lang,{weekday:"long"}):view.startsWith("tag:")?"#"+view.slice(4):e[view as keyof ExtraCopy]??t[view as keyof Copy] as string??t.all);
   const defaults={due_date:view==="today"?today:view.startsWith("date:")?view.slice(5):view==="upcoming"?dateKey(addDays(now,1)):null,project_id:activeProject?.id??null};
   const announce=useCallback((message:string)=>{setToast(message);if(toastTimeout.current)clearTimeout(toastTimeout.current);toastTimeout.current=setTimeout(()=>setToast(""),4000)},[]);
   function setWorkspace(next:Workspace){
@@ -199,10 +202,11 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
       else {let old:unknown;const raw=safeStorage.get(STORAGE_KEY);try{old=JSON.parse(raw||"null")}catch{old=null}
         if(raw&&!isWorkspace(old))throw new Error("Invalid storage");state=isWorkspace(old)?old:seedWorkspace(deviceNow);
         safeStorage.set(STORAGE_KEY,JSON.stringify(state));}
-      wsRef.current=state;setWs(state);setReady(true);
+      wsRef.current=state;setWs(state);setReady(true);if(new URLSearchParams(location.search).has("integration"))setView("integrations");
     }catch{setLoadError(true)}
   },[mode]);
   useEffect(()=>{const id=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(id)},[load]);
+  useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects};wsRef.current=next;setWs(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy]);
   useEffect(()=>{const id=window.setInterval(()=>setNow(new Date()),15000);return()=>{clearInterval(id);if(toastTimeout.current)clearTimeout(toastTimeout.current)}},[]);
   useEffect(()=>{
     if(mode!=="local")return;
@@ -225,28 +229,6 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   },[dialog,ready]);
   const reminderKey=(task:Task)=>`${task.id}:${task.due_date}:${taskDetails(task).time}`;
   const reminders=liveTasks.filter(task=>{const d=taskDetails(task);return !task.completed&&d.reminder&&task.due_date&&d.time&&new Date(`${task.due_date}T${d.time}`).getTime()<=now.getTime()&&!organizer.dismissedReminders.includes(reminderKey(task))});
-  useEffect(()=>{
-    if(!ready)return;
-    const data=wsRef.current,org=getOrganizer(data);
-    for(const task of data.tasks){const d=taskDetails(task),key=`${task.id}:${task.due_date}:${d.time}`;
-      if(!task.completed&&!isTrash(task)&&d.reminder&&task.due_date&&d.time&&new Date(`${task.due_date}T${d.time}`).getTime()<=now.getTime()&&!org.dismissedReminders.includes(key)&&!notified.current.has(key)){
-        notified.current.add(key);announce(task.title);
-        try{if("Notification" in window&&Notification.permission==="granted")new Notification("Daymark",{body:task.title,tag:key})}catch{/* In-app reminder remains available */}
-      }
-    }
-  },[now,ready,ws,announce]);
-
-  useEffect(()=>{
-    if(!ready||!timeStore.loaded)return;
-    const day=dateKey(now),minute=now.getHours()*60+now.getMinutes();
-    for(const entry of timeStore.blocks){const b=entry.data,key=`time:${entry.id}:${day}:${b.start}`;
-      if(b.remind&&occurs(b,day)&&!b.completed.includes(day)&&minute>=b.start-timeStore.settings.reminderMinutes&&minute<=b.start+5&&!notified.current.has(key)){
-        notified.current.add(key);announce(b.title+" · "+clock(b.start));
-        try{if("Notification" in window&&Notification.permission==="granted")new Notification("Daymark",{body:b.title+" · "+clock(b.start),tag:key})}catch{/* optional device or network capability is unavailable */}
-      }
-    }
-  },[now,ready,timeStore.loaded,timeStore.blocks,timeStore.settings.reminderMinutes,announce]);
-
   function changeOrganizer(next:Organizer){
     if(!setWorkspace({...wsRef.current,organizer:next}))return;
     if(mode==="cloud")organizerQueue.current=organizerQueue.current.then(async()=>{await api("organizer","PUT",next)}).catch(()=>{announce(t.saveError)});
@@ -333,7 +315,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   const sampleExists=mode==="local"&&(ws.tasks.some(t=>t.id.startsWith("sample-"))||ws.projects.some(p=>p.id.startsWith("sample-"))||organizer.habits.some(h=>h.id.startsWith("sample-"))||organizer.goals.some(g=>g.id.startsWith("sample-"))||organizer.notes.some(n=>n.id.startsWith("sample-")));
   function clearSamples(){if(!window.confirm(t.clearConfirm))return;const state=wsRef.current,org=getOrganizer(state),keep=(x:{id:string})=>!x.id.startsWith("sample-");setWorkspace({...state,tasks:state.tasks.filter(keep).map(task=>task.project_id?.startsWith("sample-")?{...task,project_id:null}:task),projects:state.projects.filter(keep),organizer:{...org,habits:org.habits.filter(keep),goals:org.goals.filter(keep).map(g=>g.project_id?.startsWith("sample-")?{...g,project_id:null}:g),notes:org.notes.filter(keep)}});go("today")}
   const nav=[{key:"today",label:t.today,Icon:CalendarDays},{key:"inbox",label:t.inbox,Icon:Inbox},{key:"upcoming",label:t.upcoming,Icon:CalendarClock},{key:"all",label:t.all,Icon:LayoutGrid},{key:"starred",label:e.starred,Icon:Star},{key:"completed",label:t.completed,Icon:CheckCheck},{key:"trash",label:e.trash,Icon:Trash2}] as const;
-  const toolsNav=[{key:"time",label:lang==="fa"?"مدیریت زمان":"Time planner",Icon:Timer},{key:"teams",label:lang==="fa"?"تیم‌ها":"Teams",Icon:Users},{key:"board",label:e.board,Icon:Columns3},{key:"planner",label:e.planner,Icon:CalendarRange},{key:"matrix",label:e.matrix,Icon:Grid2X2},{key:"habits",label:e.habits,Icon:Flame},{key:"goals",label:e.goals,Icon:Target},{key:"notes",label:e.notes,Icon:NotebookPen},{key:"insights",label:e.insights,Icon:ChartNoAxesCombined},{key:"settings",label:e.settings,Icon:SettingsIcon}] as const;
+  const toolsNav=[{key:"time",label:lang==="fa"?"مدیریت زمان":"Time planner",Icon:Timer},{key:"teams",label:lang==="fa"?"تیم‌ها":"Teams",Icon:Users},{key:"integrations",label:lang==="fa"?"اتصال‌ها و AI":"Integrations & AI",Icon:Plug},{key:"board",label:e.board,Icon:Columns3},{key:"planner",label:e.planner,Icon:CalendarRange},{key:"matrix",label:e.matrix,Icon:Grid2X2},{key:"habits",label:e.habits,Icon:Flame},{key:"goals",label:e.goals,Icon:Target},{key:"notes",label:e.notes,Icon:NotebookPen},{key:"insights",label:e.insights,Icon:ChartNoAxesCombined},{key:"settings",label:e.settings,Icon:SettingsIcon}] as const;
   const toggleSelected=(id:string)=>setSelected(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next});
   function row(task:Task){
     const project=ws.projects.find(p=>p.id===task.project_id),d=taskDetails(task),trashed=isTrash(task);
@@ -389,7 +371,8 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
        <div className="dm-center">
         <div className="dm-page-intro"><div><p className="dm-date-line"><span className="dm-live-dot"/>{formatDate(today,lang,{weekday:"long",month:"long",year:"numeric"})}</p><h1>{title}</h1></div><div className="dm-intro-actions">{activeProject&&<button className="dm-icon dm-border-button" title={t.editProject} aria-label={t.editProject} onClick={()=>setDialog({type:"project",project:activeProject})}><Pencil size={17}/></button>}{savedFilter&&<button className="dm-icon dm-border-button" title={e.deleteFilter} onClick={()=>{changeOrganizer({...organizer,filters:organizer.filters.filter(f=>f.id!==savedFilter.id)});go("all")}}><Trash2 size={17}/></button>}{!isTool&&view!=="trash"&&<button className="dm-secondary dm-intro-add" disabled={!ready} onClick={()=>newTask()}><Plus size={18}/>{t.addTask}</button>}</div></div>
         {loadError?<div className="dm-panel dm-empty"><Inbox size={30}/><strong>{t.loadError}</strong><button className="dm-secondary" onClick={()=>void load()}>{t.retry}</button></div>:!ready?<div className="dm-panel dm-empty"><span className="dm-spinner"/><strong>{t.loading}</strong></div>:canShowTools?<>
-          {view==="time"&&<TimeCenter store={timeStore} tasks={liveTasks} projects={ws.projects} sessions={organizer.sessions} lang={lang} now={now} announce={announce} onFocus={setFocusId} incoming={incomingTime} onIncomingConsumed={()=>setIncomingTime(null)}/>}
+          {view==="time"&&<TimeCenter store={timeStore} tasks={liveTasks} projects={ws.projects} sessions={organizer.sessions} lang={lang} now={now} announce={announce} onFocus={setFocusId} incoming={incomingTime} onIncomingConsumed={()=>setIncomingTime(null)} onTask={draft=>setDialog({type:"task",draft})}/>}
+          {view==="integrations"&&<Integrations cloud={mode==="cloud"} store={timeStore} lang={lang}/>}
           {view==="teams"&&<Teams mode={mode} cloudAvailable={cloudAvailable} lang={lang} announce={announce} onPlan={task=>{setIncomingTime(task);go("time")}}/>}
           {view==="board"&&<Board {...taskViewProps} tasks={liveTasks} onStage={stageTask} onAdd={stage=>newTask({completed:stage==="done",details:{...blankDetails(),stage:stage==="doing"?"doing":"todo"}})}/>}
           {view==="planner"&&<Planner {...taskViewProps} tasks={liveTasks} now={now} lang={lang} onSchedule={(task,date)=>void patchTask(task,{due_date:date})} onAdd={date=>newTask({due_date:date})}/>}
@@ -438,6 +421,8 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
     {dialog?.type==="filter"&&<Modal heading={e.newFilter} t={t} onClose={()=>setDialog(null)}><form className="dm-form" onSubmit={ev=>{ev.preventDefault();if(!filterName.trim()||organizer.filters.length>=50)return;const saved={...filter,id:crypto.randomUUID(),name:filterName.trim()};changeOrganizer({...organizer,filters:[...organizer.filters,saved]});go(`filter:${saved.id}`)}}><label>{e.filterName}<input required maxLength={80} value={filterName} onChange={ev=>setFilterName(ev.target.value)}/></label><FilterFields {...{filter,e,tags}} projects={ws.projects} onChange={setFilter}/><button className="dm-primary" type="submit">{e.saveFilter}</button></form></Modal>}
     {dialog?.type==="commands"&&<Modal heading={e.quickCommand} t={t} onClose={()=>setDialog(null)}><div className="dm-command"><input autoFocus placeholder={t.search} value={command} onChange={ev=>setCommand(ev.target.value)} onKeyDown={ev=>{if(ev.key==="Enter"&&commands[0])commands[0].run()}}/><div>{commands.map(({name,Icon,run,key},i)=><button key={i} onClick={run}><Icon size={17}/><span>{name}</span>{key&&<kbd>{key}</kbd>}</button>)}</div></div></Modal>}
     {dialog?.type==="reminders"&&<Modal heading={e.notification} t={t} onClose={()=>setDialog(null)}><div className="dm-reminders">{reminders.length?reminders.map(task=><div key={task.id}><button onClick={()=>setDialog({type:"task",task})}><Bell size={17}/><span><strong>{task.title}</strong><small>{task.due_date} {taskDetails(task).time}</small></span></button><button className="dm-icon" title={t.close} onClick={()=>changeOrganizer({...organizer,dismissedReminders:[...organizer.dismissedReminders,reminderKey(task)].slice(-2000)})}><X size={17}/></button></div>):<div className="dm-empty"><Bell size={28}/><strong>{e.notifyEmpty}</strong></div>}</div></Modal>}
+    <nav className="dm-mobile-nav" aria-label={lang==="fa"?"ناوبری اصلی":"Main navigation"}>{([{key:"today",label:t.today,Icon:CalendarDays},{key:"time",label:lang==="fa"?"زمان":"Time",Icon:Timer},{key:"add",label:lang==="fa"?"جدید":"Add",Icon:Plus},{key:"teams",label:lang==="fa"?"تیم":"Teams",Icon:Users},{key:"more",label:lang==="fa"?"بیشتر":"More",Icon:Menu}] as const).map(({key,label,Icon})=><button key={key} aria-label={(lang==="fa"?"ناوبری: ":"Navigate: ")+label} className={view===key?"active":key==="add"?"dm-mobile-add":""} onClick={()=>key==="add"?setDialog({type:"task"}):key==="more"?setNavOpen(true):go(key)}><Icon size={22}/><small>{label}</small></button>)}</nav>
+    <Alarms tasks={liveTasks.filter(task=>!organizer.dismissedReminders.includes(reminderKey(task)))} store={timeStore} now={now} lang={lang} ready={ready}/>
     {toast&&<div className="dm-toast" role="status"><CircleCheck size={18}/><span>{toast}</span><button className="dm-icon" aria-label={t.close} onClick={()=>setToast("")}><X size={16}/></button></div>}
   </div>;
 }

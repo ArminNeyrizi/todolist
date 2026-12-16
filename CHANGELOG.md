@@ -38,3 +38,12 @@ frontend TypeScript client, `nextjs-frontend`.
 ## 0.0.1 <small>March 12, 2025</small> {id="0.0.1"}
 
 - Initial release
+
+## Daymark 5 — Connected workspace
+
+- Scoped REST API and MCP tools with expiring, hashed, revocable keys.
+- OAuth authorization and consent for ChatGPT custom apps.
+- Configurable Google Calendar, Telegram bot, and AI planning coach.
+- Tap-to-track grid with 15/30/60-minute slots, tags, grouping and undo.
+- In-app alarms, snooze, notification/sound controls.
+- Persian font, RTL, mobile navigation, accessibility and reduced motion.

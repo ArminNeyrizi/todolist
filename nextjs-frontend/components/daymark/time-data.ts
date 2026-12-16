@@ -2,9 +2,9 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {dateKey, dateFromKey, taskDetails, type ProjectColor, type Task, type FocusSession} from "./types";
 
-export type Block={kind:"block";title:string;date:string;start:number;duration:number;color:ProjectColor;category:"focus"|"meeting"|"personal"|"break"|"other";task_id:string|null;repeat:"none"|"daily"|"weekdays"|"weekly";until:string|null;completed:string[];skipped:string[];notes:string;remind:boolean};
+export type Block={kind:"block";title:string;date:string;start:number;duration:number;color:ProjectColor;category:"focus"|"meeting"|"personal"|"break"|"other";task_id:string|null;repeat:"none"|"daily"|"weekdays"|"weekly";until:string|null;completed:string[];skipped:string[];notes:string;remind:boolean;tags?:string[];alarm_minutes?:number|null};
 export type LogCategory="focus"|"meeting"|"admin"|"learning"|"personal"|"break"|"other";
-export type TimeLog={kind:"log";title:string;started:string;minutes:number;method:"manual"|"stopwatch"|"pomodoro";task_id:string|null;project_id:string|null;notes:string;category?:LogCategory;billable?:boolean;distractions?:number;energy?:number|null};
+export type TimeLog={kind:"log";title:string;started:string;minutes:number;method:"manual"|"stopwatch"|"pomodoro";task_id:string|null;project_id:string|null;notes:string;category?:LogCategory;billable?:boolean;distractions?:number;energy?:number|null;tags?:string[]};
 export type TimeSettings={kind:"settings";workStart:number;workEnd:number;focusGoal:number;workMinutes:number;shortBreak:number;longBreak:number;cycles:number;autoBreak:boolean;autoFocus:boolean;sound:boolean;reminderMinutes:number;defaultBlock:number;workDays:number[];bufferMinutes:number;dailyPlanLimit:number};
 export type TimeData=Block|TimeLog|TimeSettings;
 export type TimeEntry<T extends TimeData=TimeData>={id:string;data:T;version:number;updated_at:string};
@@ -59,13 +59,14 @@ export function useTimeWorkspace(mode:"local"|"cloud",enabled:boolean){
   const [entries,setEntries]=useState<TimeEntry[]>([]),[loaded,setLoaded]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[scope,setScope]=useState(""),ref=useRef<TimeEntry[]>([]),pending=useRef(false);
   const storage="daymark-time-v3";
   const publish=useCallback((next:TimeEntry[])=>{if(mode==="local")localStorage.setItem(storage,JSON.stringify(next));ref.current=next;setEntries(next)},[mode]);
-  const reload=useCallback(async()=>{if(!enabled)return;setError("");try{
-    if(mode==="cloud"){const data=await daymarkApi<{entries:TimeEntry[];user_id:string}>("time");ref.current=data.entries;setEntries(data.entries);setScope(data.user_id||"cloud")}
+  const reload=useCallback(async()=>{if(!enabled||pending.current)return;setError("");try{
+    if(mode==="cloud"){const before=ref.current;const data=await daymarkApi<{entries:TimeEntry[];user_id:string}>("time");if(pending.current||ref.current!==before)return;ref.current=data.entries;setEntries(data.entries);setScope(data.user_id||"cloud")}
     else {let data:TimeEntry[]=[];try{const raw=JSON.parse(localStorage.getItem(storage)||"[]");if(Array.isArray(raw))data=raw.filter(x=>x&&typeof x.id==="string"&&x.data&&["block","log","settings"].includes(x.data.kind)&&Number.isInteger(x.version))}catch{/* optional device or network capability is unavailable */};ref.current=data;setEntries(data);setScope("local")}
     setLoaded(true);
   }catch(e){setError((e as Error).message);setLoaded(false)}},[enabled,mode]);
   useEffect(()=>{const timer=setTimeout(()=>void reload(),0);return()=>clearTimeout(timer)},[reload]);
   useEffect(()=>{if(mode!=="local")return;const handler=(ev:StorageEvent)=>{if(ev.key===storage)void reload()};window.addEventListener("storage",handler);return()=>window.removeEventListener("storage",handler)},[mode,reload]);
+  useEffect(()=>{if(mode!=="cloud"||!enabled)return;const id=setInterval(()=>{if(document.visibilityState==="visible"&&!pending.current)void reload()},30000);return()=>clearInterval(id)},[mode,enabled,reload]);
   async function save(data:TimeData,existing?:TimeEntry):Promise<TimeEntry|null>{
     if(!loaded||pending.current)return null;pending.current=true;setBusy(true);setError("");try{
       const id=existing?.id??crypto.randomUUID();

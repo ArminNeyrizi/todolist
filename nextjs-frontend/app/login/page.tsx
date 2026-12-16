@@ -12,15 +12,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { login } from "@/components/actions/login-action";
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { SubmitButton } from "@/components/ui/submitButton";
 import { FieldError, FormError } from "@/components/ui/FormError";
 
 export default function Page() {
   const [state, dispatch] = useActionState(login, undefined);
+  const [returnTo, setReturnTo] = useState("");
+  useEffect(()=>{setReturnTo(new URLSearchParams(location.search).get("return_to")||"")},[]);
   return (
     <div className="flex h-screen w-full items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
-      <form action={dispatch}>
+      <form action={dispatch}>{returnTo&&<input type="hidden" name="return_to" value={returnTo}/>}
         <Card className="w-full max-w-sm rounded-lg shadow-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl font-semibold text-gray-800 dark:text-white">
