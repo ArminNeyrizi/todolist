@@ -9,6 +9,7 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
     (request.method === "GET" && /^(workspace|tags)$/.test(joined)) ||
     (request.method === "POST" && /^(tasks|projects|tags)$/.test(joined)) ||
     (request.method === "PUT" && joined === "organizer") ||
+    (request.method === "PATCH" && /^tasks\/[0-9a-f-]{36}\/completion$/i.test(joined)) ||
     (["PUT", "DELETE"].includes(request.method) && /^(tasks|projects|tags)\/[0-9a-f-]{36}$/i.test(joined));
   if (!isAllowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   // Cookie-based mutations must originate from this application.
@@ -23,7 +24,7 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
     const response = await fetch(`${base.replace(/\/$/, "")}/todos/${joined}`, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: ["PUT", "POST"].includes(request.method) ? await request.text() : undefined,
+      body: ["PUT", "POST", "PATCH"].includes(request.method) ? await request.text() : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
@@ -36,4 +37,4 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
   }
 }
 
-export { proxyTodo as GET, proxyTodo as POST, proxyTodo as PUT, proxyTodo as DELETE };
+export { proxyTodo as GET, proxyTodo as POST, proxyTodo as PUT, proxyTodo as PATCH, proxyTodo as DELETE };
