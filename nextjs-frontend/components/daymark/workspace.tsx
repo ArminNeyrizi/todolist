@@ -26,6 +26,8 @@ import { useTimeWorkspace } from "./time-data";
 import type { TeamTask } from "./team-data";
 import { PwaControls } from "./pwa";
 import { overlayCompletions, readCompletions, removeCompletion, storeCompletion, type CompletionEntry } from "./completion-outbox";
+import { OfflineControls } from "./offline-controls";
+import { DEVICE_VAULT_OWNER, lockOfflineDevice } from "./offline-vault";
 import { logout } from "@/components/actions/logout-action";
 import "./workspace.css";
 import "./v3.css";
@@ -251,7 +253,12 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
         if(raw&&!isWorkspace(old))throw new Error("Invalid storage");state=isWorkspace(old)?old:seedWorkspace(deviceNow);
         safeStorage.set(STORAGE_KEY,JSON.stringify(state));}
       renderWorkspace(state);setReady(true);const integration=new URLSearchParams(location.search).get("integration");if(integration)setView(integration.startsWith("github")?"github":"integrations");
-    }catch{setLoadError(true)}
+    }catch(error){
+      const status=(error as {status?:number})?.status;
+      const offline=error instanceof TypeError||error instanceof DOMException||status===502||status===503||status===504;
+      if(mode==="cloud"&&offline&&safeStorage.get(DEVICE_VAULT_OWNER)){location.replace("/offline");return;}
+      setLoadError(true);
+    }
   },[mode,renderWorkspace]);
   useEffect(()=>{const id=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(id)},[load]);
   useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects,organizer:{...getOrganizer(before),tag_catalog:state.organizer?.tag_catalog??[]}};renderWorkspace(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy,renderWorkspace]);
@@ -462,7 +469,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
       {!!tags.length&&<div className="dm-sidebar-section"><div><h2>{e.labels}</h2></div><nav className="dm-nav dm-label-nav">{tags.map(tag=><button key={tag} className={view===`tag:${tag}`?"active":""} onClick={()=>go(`tag:${tag}`)}><Tag size={15}/><span>{tag}</span></button>)}</nav></div>}
       <div className="dm-sidebar-section"><div><h2>{e.filters}</h2><button className="dm-icon" title={e.newFilter} onClick={()=>{setFilterName("");setDialog({type:"filter"})}}><Plus size={17}/></button></div><nav className="dm-nav">{organizer.filters.map(f=><button key={f.id} className={view===`filter:${f.id}`?"active":""} onClick={()=>go(`filter:${f.id}`)}><Filter size={15}/><span>{f.name}</span><small>{liveTasks.filter(t=>filterMatch(t,f,today)).length}</small></button>)}</nav></div>
       <div className="dm-sidebar-bottom">{sampleExists&&<button className="dm-clear-demo" onClick={clearSamples}><Trash2 size={14}/>{t.clearDemo}</button>}<div className="dm-storage"><span className="dm-status-dot"/>{mode==="cloud"?<Cloud size={14}/>:<HardDrive size={14}/>}<span>{mode==="cloud"?t.cloud:t.local}</span></div>
-      <PwaControls lang={lang} mode={mode}/>{mode==="local"?(cloudAvailable?<Link className="dm-account" href="/login">{t.signIn}<ArrowUpRight size={16}/></Link>:<div className="dm-cloud-status"><Cloud size={14}/><span>{e.cloudUnavailable}</span></div>):<form action={async()=>{await logout()}}><button className="dm-account" type="submit">{t.signOut}<LogOut size={16}/></button></form>}</div>
+      <PwaControls lang={lang} mode={mode}/>{mode==="cloud"&&ready&&<OfflineControls state={wsRef.current} lang={lang}/>}{mode==="local"?(cloudAvailable?<Link className="dm-account" href="/login">{t.signIn}<ArrowUpRight size={16}/></Link>:<div className="dm-cloud-status"><Cloud size={14}/><span>{e.cloudUnavailable}</span></div>):<form action={async()=>{try{lockOfflineDevice()}catch{/* local storage unavailable */}await logout()}}><button className="dm-account" type="submit">{t.signOut}<LogOut size={16}/></button></form>}</div>
     </aside>
     <div className="dm-content">
       <header className="dm-topbar"><div className="dm-header-left"><button className="dm-icon dm-menu" aria-label={t.menu} onClick={()=>setNavOpen(true)}><Menu size={23}/></button><span className="dm-top-title">{t.workspace}</span><span className="dm-slash">/</span><strong>{title}</strong></div>

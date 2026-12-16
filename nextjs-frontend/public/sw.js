@@ -1,6 +1,6 @@
 // Daymark guest workspace offline support. Authenticated pages, cookies and API
 // responses are never cached by this worker.
-const CACHE = "daymark-public-v2-1";
+const CACHE = "daymark-public-v3-1";
 const publicFiles = ["/", "/manifest.webmanifest", "/icons/daymark-192.png", "/icons/daymark-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -23,10 +23,43 @@ self.addEventListener("activate", (event) => {
     await self.clients.claim();
   })());
 });
+self.addEventListener("message", (event) => {
+  if (event.data !== "prepare-offline-dashboard" || !event.ports[0]) return;
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(CACHE);
+      const shell = await fetch("/offline", {credentials:"omit",cache:"reload"});
+      if (!shell.ok || shell.redirected || !shell.headers.get("content-type")?.includes("text/html")) throw Error("offline shell");
+      const html = await shell.clone().text();
+      const assets = [...new Set(Array.from(html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g), match=>match[1]))];
+      if (!assets.length) throw Error("offline assets");
+      await Promise.all(assets.map(async path=>{
+        const res=await fetch(path,{credentials:"omit",cache:"reload"});
+        if(!res.ok)throw Error("offline asset");
+        await cache.put(path,res);
+      }));
+      await cache.put("/offline",shell);
+      event.ports[0].postMessage({ok:true});
+    } catch { event.ports[0].postMessage({ok:false}); }
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request, url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
-  // Only the guest shell and immutable public assets are eligible.
+  // Only guest/offline shells and immutable public assets are eligible.
+  if(request.mode==="navigate"&&(url.pathname==="/dashboard"||url.pathname==="/offline")){
+    event.respondWith((async()=>{
+      try{return await fetch(request)}
+      catch{
+        const cache=await caches.open(CACHE),shell=await cache.match("/offline");
+        if(!shell)return Response.error();
+        if(url.pathname==="/dashboard")return Response.redirect(new URL("/offline",url.origin),302);
+        return shell;
+      }
+    })());
+    return;
+  }
   if (request.mode === "navigate" && url.pathname === "/" && !url.search) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
