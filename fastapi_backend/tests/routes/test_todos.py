@@ -256,3 +256,79 @@ async def test_offline_task_receipts_conflicts_and_restore_safe_trash(test_clien
     assert (await test_client.delete(f"/todos/tasks/{task_id}",headers=headers)).status_code == 204
     assert (await test_client.post(path,json=new,headers=headers)).json()["replayed"] is True
     assert (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"] == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_offline_field_edit_merge_atomic_conflicts_and_replay(test_client, authenticated_user):
+    user, headers = authenticated_user["user"], authenticated_user["headers"]
+    endpoint = "/todos/offline/task-operations"
+    project = (await test_client.post("/todos/projects", json={"name":"Synthetic Project"}, headers=headers)).json()
+    task = (await test_client.post("/todos/tasks", json={"title":"Field edit fixture","due_date":"2026-12-20","description":"Draft"}, headers=headers)).json()
+    task_url = f"/todos/tasks/{task['id']}"
+    updated = (await test_client.put(task_url, json={"title":"Online title","description":"Draft","due_date":"2026-12-20"}, headers=headers)).json()
+    assert updated["title"] == "Online title"
+
+    def op(changes, expected):
+        return {"owner_id":str(user.id),"operation_id":str(uuid4()),"task_id":task["id"],"action":"edit","expected":expected,"changes":changes}
+
+    edit = op(
+        {"priority":2,"description":"Edited offline","due_date":None,"project_id":project["id"]},
+        {"priority":4,"description":"Draft","due_date":"2026-12-20","project_id":None},
+    )
+    assert (await test_client.post(endpoint,json=edit,headers=headers)).json() == {"applied":True,"replayed":False}
+    reversed_payload = {**edit,"changes":dict(reversed(list(edit["changes"].items())))}
+    assert (await test_client.post(endpoint,json=reversed_payload,headers=headers)).json() == {"applied":True,"replayed":True}
+    assert (await test_client.post(endpoint,json={**edit,"changes":{**edit["changes"],"priority":1}},headers=headers)).status_code == 409
+    workspace = (await test_client.get("/todos/workspace",headers=headers)).json()
+    current = workspace["tasks"][0]
+    assert [current[key] for key in ["title","priority","due_date","project_id","description"]] == [
+        "Online title",2,None,project["id"],"Edited offline",
+    ]
+
+    stale = op({"priority":1,"description":"Would clobber"},{"priority":2,"description":"stale snapshot"})
+    result = await test_client.post(endpoint,json=stale,headers=headers)
+    assert result.status_code == 409 and result.json()["detail"]["fields"] == ["description"]
+    assert (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"][0] == current
+
+    for bad in [
+        op({"description":None},{"description":"Edited offline"}),
+        op({"priority":True},{"priority":2}),
+        op({"title":"Other title"},{"description":"Edited offline"}),
+        op({"completed":True},{"completed":False}),
+        op({"priority":2},{"priority":2}),
+        op({},{}),
+    ]:
+        assert (await test_client.post(endpoint,json=bad,headers=headers)).status_code == 422
+
+    missing = op({"project_id":str(uuid4())},{"project_id":project["id"]})
+    assert (await test_client.post(endpoint,json=missing,headers=headers)).status_code == 404
+    blocked_account = {**op({"priority":1},{"priority":2}),"owner_id":str(uuid4())}
+    assert (await test_client.post(endpoint,json=blocked_account,headers=headers)).status_code == 403
+    assert (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"][0] == current
+
+    clear = op({"project_id":None,"description":""},{"project_id":project["id"],"description":"Edited offline"})
+    assert (await test_client.post(endpoint,json=clear,headers=headers)).status_code == 200
+    updated = (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"][0]
+    assert updated["project_id"] is None and updated["description"] == ""
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_offline_field_edit_preserves_dependent_online_metadata(test_client, authenticated_user):
+    user, headers = authenticated_user["user"], authenticated_user["headers"]
+    project = (await test_client.post("/todos/projects",json={"name":"Synthetic Project"},headers=headers)).json()
+    task = (await test_client.post("/todos/tasks",json={
+        "title":"Reminded task","project_id":project["id"],"due_date":"2026-12-20",
+        "details":{"reminder":True,"time":"10:00","section":"Synthetic section","tags":["preserved"]},
+    },headers=headers)).json()
+
+    async def patch_field(field, new, old):
+        return await test_client.post("/todos/offline/task-operations",json={
+            "owner_id":str(user.id),"operation_id":str(uuid4()),"task_id":task["id"],"action":"edit",
+            "expected":{field:old},"changes":{field:new},
+        },headers=headers)
+
+    assert (await patch_field("due_date",None,"2026-12-20")).status_code == 409
+    assert (await patch_field("project_id",None,project["id"])).status_code == 409
+    assert (await patch_field("due_date","2026-12-21","2026-12-20")).status_code == 200
+    updated = (await test_client.get("/todos/workspace",headers=headers)).json()["tasks"][0]
+    assert updated["details"] == task["details"] and updated["due_date"] == "2026-12-21"

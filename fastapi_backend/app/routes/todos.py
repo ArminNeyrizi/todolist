@@ -396,15 +396,54 @@ async def add_recurrence_if_needed(db: AsyncSession, user_id: UUID, task: TodoTa
             )
 
 
+class OfflineEditableFields(BaseModel):
+    # Omitted fields are left alone. Null explicitly clears only date/project.
+    model_config = ConfigDict(extra="forbid")
+    title: Title | None = None
+    description: str | None = Field(default=None, max_length=4000)
+    due_date: date | None = None
+    priority: int | None = Field(default=None, ge=1, le=4, strict=True)
+    project_id: UUID | None = None
+
+    @field_validator("title", "description", "priority")
+    @classmethod
+    def validate_non_nullable(cls, value):
+        if value is None:
+            raise ValueError("This field cannot be cleared")
+        return value
+
+
 class OfflineOperation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     owner_id: UUID
     operation_id: UUID
     task_id: UUID
-    action: Literal["create", "rename", "trash"]
+    action: Literal["create", "rename", "trash", "edit"]
     title: Title | None = None
     expected_title: Title | None = None
     base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    changes: OfflineEditableFields | None = None
+    expected: OfflineEditableFields | None = None
+
+    def fingerprint(self) -> str:
+        # Keep deployed create/rename/trash receipts replayable across versions.
+        if self.action != "edit":
+            serial = self.model_dump_json(exclude={"changes", "expected"})
+        else:
+            serial = json.dumps(self.model_dump(mode="json", exclude_unset=True), sort_keys=True, separators=(",", ":"))
+        return sha256(serial.encode()).hexdigest()
+
+
+def offline_edit_fields(data: OfflineOperation) -> tuple[dict, dict]:
+    if any(field in data.model_fields_set for field in ("title", "expected_title", "base_revision")):
+        raise HTTPException(422, "Edit does not accept legacy operation fields")
+    if data.changes is None or data.expected is None:
+        raise HTTPException(422, "Edit requires new and expected values")
+    changes = data.changes.model_dump(exclude_unset=True)
+    expected = data.expected.model_dump(exclude_unset=True)
+    if not changes or changes.keys() != expected.keys() or any(changes[k] == expected[k] for k in changes):
+        raise HTTPException(422, "Edit requires matching, changed fields")
+    return changes, expected
 
 
 @router.post("/offline/task-operations")
@@ -418,7 +457,9 @@ async def offline_task_operation(
     # Serialize retries for the account on PostgreSQL; keep receipt and change
     # in the same transaction. The receipt survives subsequent task deletion.
     await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
-    fingerprint = sha256(data.model_dump_json().encode()).hexdigest()
+    if data.action != "edit" and {"changes", "expected"} & data.model_fields_set:
+        raise HTTPException(422, "Unexpected edit fields")
+    fingerprint = data.fingerprint()
     receipt = await db.get(TodoOfflineReceipt, (user.id, data.operation_id))
     if receipt is not None:
         if receipt.fingerprint != fingerprint:
@@ -434,10 +475,32 @@ async def offline_task_operation(
             priority=4, completed=False, details={}
         ))
     else:
+        changes, expected = offline_edit_fields(data) if data.action == "edit" else ({}, {})
+        target_project = changes.get("project_id")
+        if target_project is not None:
+            # Protect the new parent from concurrent deletion until commit.
+            parent = await db.scalar(select(TodoProject.id).where(
+                TodoProject.id == target_project, TodoProject.user_id == user.id
+            ).with_for_update(read=True, key_share=True))
+            if parent is None:
+                raise HTTPException(404, "Project not found")
         task = await owned_task(db, user.id, data.task_id)
-        if TaskDetails.model_validate(task.details or {}).trashed_at:
+        details = TaskDetails.model_validate(task.details or {})
+        if details.trashed_at:
             raise HTTPException(409, "Task is in trash")
-        if data.action == "rename":
+        if data.action == "edit":
+            mismatches = [field for field in expected if getattr(task, field) != expected[field]]
+            if mismatches:
+                raise HTTPException(409, {"code": "task_fields_changed", "fields": mismatches})
+            # These dependencies are not editable in this slice. Keep them intact
+            # and leave the entire draft pending rather than silently dropping data.
+            if "due_date" in changes and details.reminder and not changes["due_date"]:
+                raise HTTPException(409, {"code": "date_required_by_reminder", "fields": ["due_date"]})
+            if "project_id" in changes and details.section:
+                raise HTTPException(409, {"code": "project_has_section", "fields": ["project_id"]})
+            for field, value in changes.items():
+                setattr(task, field, value)
+        elif data.action == "rename":
             if data.title is None or data.expected_title is None or data.base_revision is not None:
                 raise HTTPException(422, "Rename requires the old and new titles")
             if task.title != data.expected_title:

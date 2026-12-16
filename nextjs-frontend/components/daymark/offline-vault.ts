@@ -1,4 +1,4 @@
-import { taskDetails, type Workspace } from "./types";
+import { taskDetails, type Task, type Workspace } from "./types";
 
 export const DEVICE_VAULT_OWNER = "daymark-offline-owner-v1";
 const vaultKey=(owner:string)=>"daymark-offline-vault-v1:"+owner;
@@ -11,11 +11,22 @@ export async function deriveVaultKey(passphrase:string,salt:Uint8Array<ArrayBuff
   const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(passphrase),"PBKDF2",false,["deriveKey"]);
   return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 }
-export function personalSnapshot(state:Workspace):Workspace{
-  return {owner_id:state.owner_id,task_revisions:state.task_revisions,projects:[],tasks:state.tasks.filter(x=>!taskDetails(x).trashed_at).map(x=>{
+export type OfflineSnapshot = Workspace & {
+  fieldEditing?: { datesRequired: string[]; projectsLocked: string[] };
+};
+export type EditableTaskFields = Pick<Task, "title" | "description" | "due_date" | "priority" | "project_id">;
+
+export function personalSnapshot(state:Workspace):OfflineSnapshot{
+  const tasks=state.tasks.filter(x=>!taskDetails(x).trashed_at);
+  return {owner_id:state.owner_id,task_revisions:state.task_revisions,
+    fieldEditing:{
+      datesRequired:tasks.filter(t=>taskDetails(t).reminder).map(t=>t.id),
+      projectsLocked:tasks.filter(t=>!!taskDetails(t).section).map(t=>t.id),
+    },
+    projects:state.projects.map(({id,name,color})=>({id,name,color})),tasks:tasks.map(x=>{
     const d=taskDetails(x);
     return {id:x.id,title:x.title,completed:x.completed,completed_at:x.completed_at,priority:x.priority,
-      due_date:x.due_date,description:"",project_id:null,details:{...taskDetails(),repeat:d.repeat,completion_version:d.completion_version??null}};
+      due_date:x.due_date,description:x.description,project_id:x.project_id,details:{...taskDetails(),repeat:d.repeat,completion_version:d.completion_version??null}};
   })};
 }
 export function readVault(owner:string):RecordV1|null{
@@ -35,7 +46,7 @@ export async function openVault(owner:string,passphrase:string){
   if(!v)throw Error("No offline copy");
   const salt=useBytes(v.salt),key=await deriveVaultKey(passphrase,salt);
   const buffer=await crypto.subtle.decrypt({name:"AES-GCM",iv:useBytes(v.iv),additionalData:namespace(owner)},key,useBytes(v.ciphertext));
-  const state=JSON.parse(new TextDecoder().decode(buffer)) as Workspace;
+  const state=JSON.parse(new TextDecoder().decode(buffer)) as OfflineSnapshot;
   if(state.owner_id!==owner||!Array.isArray(state.tasks))throw Error("Account mismatch");
   return {state,key,salt};
 }
@@ -43,10 +54,13 @@ export function lockOfflineDevice(){
   localStorage.removeItem(DEVICE_VAULT_OWNER);
 }
 
-export type OfflineTaskDraft={
-  operation_id:string;task_id:string;action:"create"|"rename"|"trash";
-  title?:string;expected_title?:string;base_revision?:string;
-};
+type DraftID = {operation_id:string;task_id:string};
+export type OfflineTaskDraft=DraftID & (
+  {action:"create";title:string} |
+  {action:"rename";title:string;expected_title:string} |
+  {action:"trash";base_revision:string} |
+  {action:"edit";changes:Partial<EditableTaskFields>;expected:Partial<EditableTaskFields>}
+);
 const draftsKey=(owner:string)=>"daymark-offline-drafts-v1:"+owner;
 
 export async function readDrafts(owner:string,key:CryptoKey):Promise<OfflineTaskDraft[]>{
