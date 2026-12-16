@@ -55,6 +55,10 @@ class Log(Strict):
     task_id: UUID | None = None
     project_id: UUID | None = None
     notes: str = Field(default="", max_length=4000)
+    category: Literal["focus","meeting","admin","learning","personal","break","other"] = "other"
+    billable: bool = False
+    distractions: int = Field(default=0, ge=0, le=999)
+    energy: int | None = Field(default=None, ge=1, le=5)
 
 
 class Settings(Strict):
@@ -71,9 +75,14 @@ class Settings(Strict):
     sound: bool = False
     reminderMinutes: int = Field(default=5, ge=0, le=60)
     defaultBlock: int = Field(default=30, ge=5, le=240)
+    workDays: list[int] = Field(default_factory=lambda: [1,2,3,4,5], min_length=1, max_length=7)
+    bufferMinutes: int = Field(default=0, ge=0, le=60)
+    dailyPlanLimit: int = Field(default=720, ge=30, le=1440)
 
     @model_validator(mode="after")
     def valid_hours(self):
+        if any(d < 0 or d > 6 for d in self.workDays) or len(set(self.workDays)) != len(self.workDays):
+            raise ValueError("Invalid work days")
         if self.workEnd <= self.workStart:
             raise ValueError("End of day must follow start")
         return self

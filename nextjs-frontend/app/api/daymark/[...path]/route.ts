@@ -4,10 +4,10 @@ import { NextRequest, NextResponse } from "next/server";
 const uuid="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const team="teams/"+uuid;
 const paths: Record<string, RegExp[]> = {
-  GET: [new RegExp("^(teams|time|"+team+"|"+team+"/invites|"+team+"/tasks/"+uuid+"/comments)$","i")],
-  POST: [new RegExp("^(teams|time|teams/join|"+team+"/(archive|restore|groups|projects|tasks|invites|transfer/"+uuid+"|tasks/"+uuid+"/comments))$","i")],
-  PUT: [new RegExp("^(time/"+uuid+"|"+team+"|"+team+"/(groups|projects|tasks|members)/"+uuid+")$","i")],
-  DELETE: [new RegExp("^(time/"+uuid+"|"+team+"/(members|invites)/"+uuid+")$","i")],
+  GET: [new RegExp("^(teams|time|"+team+"|"+team+"/(invites|work|messages)|"+team+"/tasks/"+uuid+"/comments)$","i")],
+  POST: [new RegExp("^(teams|time|teams/join|"+team+"/(archive|restore|groups|projects|tasks|invites|work|messages|work/"+uuid+"/action|transfer/"+uuid+"|tasks/"+uuid+"/comments))$","i")],
+  PUT: [new RegExp("^(time/"+uuid+"|"+team+"|"+team+"/(groups|projects|tasks|members|work|capacity|messages)/"+uuid+")$","i")],
+  DELETE: [new RegExp("^(time/"+uuid+"|"+team+"/(members|invites|work|messages)/"+uuid+")$","i")],
 };
 async function proxy(request: NextRequest, context: {params:Promise<{path:string[]}>}) {
   const path=(await context.params).path.join("/");

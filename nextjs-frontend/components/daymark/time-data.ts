@@ -3,13 +3,14 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import {dateKey, dateFromKey, taskDetails, type ProjectColor, type Task, type FocusSession} from "./types";
 
 export type Block={kind:"block";title:string;date:string;start:number;duration:number;color:ProjectColor;category:"focus"|"meeting"|"personal"|"break"|"other";task_id:string|null;repeat:"none"|"daily"|"weekdays"|"weekly";until:string|null;completed:string[];skipped:string[];notes:string;remind:boolean};
-export type TimeLog={kind:"log";title:string;started:string;minutes:number;method:"manual"|"stopwatch"|"pomodoro";task_id:string|null;project_id:string|null;notes:string};
-export type TimeSettings={kind:"settings";workStart:number;workEnd:number;focusGoal:number;workMinutes:number;shortBreak:number;longBreak:number;cycles:number;autoBreak:boolean;autoFocus:boolean;sound:boolean;reminderMinutes:number;defaultBlock:number};
+export type LogCategory="focus"|"meeting"|"admin"|"learning"|"personal"|"break"|"other";
+export type TimeLog={kind:"log";title:string;started:string;minutes:number;method:"manual"|"stopwatch"|"pomodoro";task_id:string|null;project_id:string|null;notes:string;category?:LogCategory;billable?:boolean;distractions?:number;energy?:number|null};
+export type TimeSettings={kind:"settings";workStart:number;workEnd:number;focusGoal:number;workMinutes:number;shortBreak:number;longBreak:number;cycles:number;autoBreak:boolean;autoFocus:boolean;sound:boolean;reminderMinutes:number;defaultBlock:number;workDays:number[];bufferMinutes:number;dailyPlanLimit:number};
 export type TimeData=Block|TimeLog|TimeSettings;
 export type TimeEntry<T extends TimeData=TimeData>={id:string;data:T;version:number;updated_at:string};
 export type BlockEntry=TimeEntry<Block>;
 export type LogEntry=TimeEntry<TimeLog>;
-export const defaultSettings:TimeSettings={kind:"settings",workStart:480,workEnd:1200,focusGoal:120,workMinutes:25,shortBreak:5,longBreak:15,cycles:4,autoBreak:false,autoFocus:false,sound:false,reminderMinutes:5,defaultBlock:30};
+export const defaultSettings:TimeSettings={kind:"settings",workStart:480,workEnd:1200,focusGoal:120,workMinutes:25,shortBreak:5,longBreak:15,cycles:4,autoBreak:false,autoFocus:false,sound:false,reminderMinutes:5,defaultBlock:30,workDays:[1,2,3,4,5],bufferMinutes:0,dailyPlanLimit:720};
 export const initialBlock=(date:string,start=540,duration=30):Block=>({kind:"block",title:"",date,start,duration,color:"blue",category:"focus",task_id:null,repeat:"none",until:null,completed:[],skipped:[],notes:"",remind:false});
 export const clock=(minute:number)=>`${String(Math.floor(minute/60)).padStart(2,"0")}:${String(minute%60).padStart(2,"0")}`;
 export const fromClock=(value:string)=>{const [h,m]=value.split(":").map(Number);return h*60+m};
@@ -32,17 +33,22 @@ export function freeSlot(blocks:Block[],duration:number,start:number,end:number)
   return cursor+duration<=end?cursor:null;
 }
 export function autoPlan(tasks:Task[],blocks:BlockEntry[],day:string,settings:TimeSettings):Block[]{
+  if(!(settings.workDays??defaultSettings.workDays).includes(dateFromKey(day).getDay()))return [];
   const eligible=tasks.filter(t=>!t.completed&&!t.details?.trashed_at&&(!t.due_date||t.due_date<=day)&&!blocks.some(b=>b.data.task_id===t.id&&occurs(b.data,day))).sort((a,b)=>a.priority-b.priority||(a.due_date??"9999").localeCompare(b.due_date??"9999"));
   const taken=blocks.filter(b=>occurs(b.data,day)).map(b=>b.data);
   const added:Block[]=[];
+  const buffer=settings.bufferMinutes??0,limit=settings.dailyPlanLimit??720;
+  let workload=taken.filter(b=>b.category!=="break").reduce((n,b)=>n+b.duration,0);
+  const padded=()=>taken.map(b=>({...b,duration:Math.min(1440-b.start,b.duration+buffer)}));
   for(const task of eligible){const d=taskDetails(task),duration=d.estimate||settings.defaultBlock;const desired=d.time?fromClock(d.time):null;
-    const start=desired!==null&&desired>=settings.workStart&&desired+duration<=settings.workEnd&&!taken.some(x=>overlap(x,{start:desired,duration}))?desired:freeSlot(taken,duration,settings.workStart,settings.workEnd);
+    if(workload+duration>limit)continue;
+    const start=desired!==null&&desired>=settings.workStart&&desired+duration<=settings.workEnd&&!padded().some(x=>overlap(x,{start:desired,duration:duration+buffer}))?desired:freeSlot(padded(),duration+buffer,settings.workStart,settings.workEnd);
     if(start===null)continue;
-    const block={...initialBlock(day,start,duration),title:task.title,task_id:task.id};added.push(block);taken.push(block);
+    const block={...initialBlock(day,start,duration),title:task.title,task_id:task.id};added.push(block);taken.push(block);workload+=duration;
   }
   return added;
 }
-export function legacyLog(s:FocusSession):TimeLog{return {kind:"log",title:s.title||"Focus session",started:new Date(new Date(s.finished).getTime()-s.minutes*60000).toISOString(),minutes:s.minutes,method:"pomodoro",task_id:s.task_id,project_id:null,notes:""}}
+export function legacyLog(s:FocusSession):TimeLog{return {kind:"log",title:s.title||"Focus session",started:new Date(new Date(s.finished).getTime()-s.minutes*60000).toISOString(),minutes:s.minutes,method:"pomodoro",task_id:s.task_id,project_id:null,notes:"",category:"focus"}}
 export const onDate=(log:TimeLog,day:string)=>dateKey(new Date(log.started))===day;
 export async function daymarkApi<T>(path:string,method="GET",body?:unknown):Promise<T>{
   const response=await fetch("/api/daymark/"+path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});

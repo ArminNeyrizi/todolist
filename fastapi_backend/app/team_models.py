@@ -77,6 +77,7 @@ class TeamTask(Base):
     estimate = Column(Integer, nullable=False, default=0)
     assignees = Column(JSON, nullable=False, default=list)
     checklist = Column(JSON, nullable=False, default=list)
+    dependencies = Column(JSON, nullable=False, default=list, server_default="[]")
     tags = Column(JSON, nullable=False, default=list)
     archived = Column(Boolean, nullable=False, default=False)
     version = Column(Integer, nullable=False, default=1)
@@ -141,3 +142,51 @@ class TimeEntry(Base):
         CheckConstraint("kind IN ('block','log','settings')", name="ck_dm_time_kind"),
         Index("ix_dm_time_user_kind", "user_id", "kind"),
     )
+
+
+class TeamWorkLog(Base):
+    """Explicitly shared work records; personal time entries remain private."""
+    __tablename__ = "dm_team_work_logs"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    team_id = Column(UUID(as_uuid=True), ForeignKey("dm_teams.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(GUID(), ForeignKey("user.id", ondelete="CASCADE"), nullable=False)
+    task_id = Column(UUID(as_uuid=True), ForeignKey("dm_team_tasks.id", ondelete="SET NULL"))
+    title = Column(String(240), nullable=False)
+    work_date = Column(Date, nullable=False)
+    seconds = Column(Integer, nullable=False, default=0)
+    running_since = Column(DateTime(timezone=True))
+    status = Column(String(12), nullable=False, default="draft")
+    category = Column(String(12), nullable=False, default="focus")
+    billable = Column(Boolean, nullable=False, default=False)
+    notes = Column(Text, nullable=False, default="")
+    review_note = Column(Text, nullable=False, default="")
+    reviewer_id = Column(GUID(), ForeignKey("user.id", ondelete="SET NULL"))
+    version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (
+        CheckConstraint("status IN ('draft','active','paused','submitted','approved','rejected')", name="ck_dm_work_status"),
+        CheckConstraint("seconds BETWEEN 0 AND 86400", name="ck_dm_work_seconds"),
+        Index("ix_dm_work_team_date", "team_id", "work_date"),
+        Index("ix_dm_work_user", "user_id", "status"),
+    )
+
+
+class TeamCapacity(Base):
+    __tablename__ = "dm_team_capacity"
+    team_id = Column(UUID(as_uuid=True), ForeignKey("dm_teams.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(GUID(), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    minutes = Column(Integer, nullable=False, default=2400)
+    __table_args__ = (CheckConstraint("minutes BETWEEN 0 AND 10080", name="ck_dm_capacity_minutes"),)
+
+
+class TeamMessage(Base):
+    __tablename__ = "dm_team_messages"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    team_id = Column(UUID(as_uuid=True), ForeignKey("dm_teams.id", ondelete="CASCADE"), nullable=False)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("dm_team_projects.id", ondelete="SET NULL"))
+    user_id = Column(GUID(), ForeignKey("user.id", ondelete="SET NULL"))
+    body = Column(Text, nullable=False)
+    pinned = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (Index("ix_dm_messages_team_time", "team_id", "created_at"),)

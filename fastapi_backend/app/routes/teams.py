@@ -1,5 +1,5 @@
 """Authenticated multi-tenant collaboration. All writes serialize within a team."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta, timezone
 from hashlib import sha256
 from secrets import token_urlsafe
 from typing import Annotated, Literal
@@ -14,7 +14,7 @@ from app.database import get_async_session
 from app.models import User
 from app.team_models import (
     Team, TeamMember, TeamGroup, GroupMember, TeamProject, TeamTask,
-    TeamComment, TeamInvite, TeamActivity, now,
+    TeamComment, TeamInvite, TeamActivity, TeamWorkLog, TeamCapacity, now,
 )
 from app.users import current_active_user
 from app.routes.todos import ChecklistItem, Color, Name, Title, Tag
@@ -57,6 +57,7 @@ class TaskInput(Strict):
     assignees: list[UUID] = Field(default_factory=list, max_length=20)
     checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
     tags: list[Tag] = Field(default_factory=list, max_length=12)
+    dependencies: list[UUID] | None = Field(default=None, max_length=40)
     archived: bool = False
 
 
@@ -94,7 +95,7 @@ def project_read(p):
 
 
 def task_read(t):
-    return values(t, "id title description status priority due_date estimate project_id assignees checklist tags archived version created_by created_at updated_at completed_at")
+    return values(t, "id title description status priority due_date estimate project_id assignees checklist tags dependencies archived version created_by created_at updated_at completed_at")
 
 
 def invite_read(i):
@@ -117,6 +118,21 @@ async def access(db: AsyncSession, user_id: UUID, team_id: UUID, write=False, ro
     if roles and member.role not in roles:
         raise HTTPException(403, "Insufficient team permissions")
     return team, member.role
+
+
+async def close_member_timers(db, team_id, member_id=None):
+    stmt = select(TeamWorkLog).where(TeamWorkLog.team_id == team_id, TeamWorkLog.status.in_(("active", "paused")))
+    if member_id is not None:
+        stmt = stmt.where(TeamWorkLog.user_id == member_id)
+    for work in await db.scalars(stmt):
+        if work.running_since:
+            start = work.running_since
+            if not start.tzinfo:
+                start = start.replace(tzinfo=timezone.utc)
+            work.seconds = min(86400, work.seconds + max(0, int((now() - start).total_seconds())))
+        work.running_since, work.status = None, "draft"
+        work.version += 1
+        work.updated_at = now()
 
 
 ADMIN = ("owner", "admin")
@@ -195,6 +211,7 @@ async def edit_team(team_id: UUID, data: TeamInput, db: Db, user: Actor):
 async def archive_team(team_id: UUID, db: Db, user: Actor):
     team, _ = await access(db, user.id, team_id, True, ("owner",))
     team.archived = True
+    await close_member_timers(db, team_id)
     record(db, team_id, user.id, "team_archived", team.name)
     await db.commit()
     return Response(status_code=204)
@@ -284,6 +301,8 @@ async def edit_role(team_id: UUID, member_id: UUID, data: RoleInput, db: Db, use
     if not member or member.role == "owner":
         raise HTTPException(404, "Member cannot be modified")
     member.role = data.role
+    if data.role == "viewer":
+        await close_member_timers(db, team_id, member_id)
     record(db, team_id, user.id, "role_changed", data.role)
     await db.commit()
     return values(member, "user_id role joined_at")
@@ -317,6 +336,8 @@ async def remove_member(team_id: UUID, member_id: UUID, db: Db, user: Actor):
             task.assignees = [x for x in task.assignees if x != str(member_id)]
             task.version += 1
             task.updated_at = now()
+    await close_member_timers(db, team_id, member_id)
+    await db.execute(delete(TeamCapacity).where(TeamCapacity.team_id == team_id, TeamCapacity.user_id == member_id))
     await db.delete(member)
     record(db, team_id, user.id, "member_left" if member_id == user.id else "member_removed")
     await db.commit()
@@ -378,14 +399,32 @@ async def update_project(team_id: UUID, project_id: UUID, data: ProjectInput, db
     return await store_project(team_id,data,db,user,project_id)
 
 
-async def task_fields(db, team_id, data):
+async def task_fields(db, team_id, data, existing=None):
     if data.project_id:
         project = await entity(db, TeamProject, team_id, data.project_id)
         if project.archived and not data.archived:
             # Existing tasks can remain in archived projects; a restore requires active project.
             raise HTTPException(422, "Project is archived")
     assignees = await validate_members(db, team_id, data.assignees)
-    fields = data.model_dump(exclude={"assignees", "version"})
+    fields = data.model_dump(exclude={"assignees", "version", "dependencies"})
+    deps = list(dict.fromkeys(str(x) for x in data.dependencies)) if data.dependencies is not None else (existing.dependencies if existing else [])
+    if deps:
+        tasks = {str(t.id): t for t in await db.scalars(select(TeamTask).where(TeamTask.team_id == team_id))}
+        if any(d not in tasks for d in deps):
+            raise HTTPException(422, "Dependency must belong to this team")
+        visited = set()
+        pending = deps[:]
+        while pending:
+            current = pending.pop()
+            if existing and current == str(existing.id):
+                raise HTTPException(422, "Task dependencies cannot form a cycle")
+            if current in visited:
+                continue
+            visited.add(current)
+            if current in tasks:
+                pending.extend(tasks[current].dependencies or [])
+        # Dependencies are a planning signal; allow explicit completion regardless.
+    fields["dependencies"] = deps
     fields["assignees"] = [str(x) for x in assignees]
     fields["tags"] = list(dict.fromkeys(fields["tags"]))
     return fields
@@ -412,7 +451,7 @@ async def update_task(team_id: UUID, task_id: UUID, data: TaskUpdate, db: Db, us
     task = await entity(db, TeamTask, team_id, task_id)
     if task.version != data.version:
         raise HTTPException(409, "Task changed by another member; refresh and retry")
-    fields = await task_fields(db, team_id, data)
+    fields = await task_fields(db, team_id, data, task)
     old_status = task.status
     old_assignees = task.assignees[:]
     old_archived = task.archived
