@@ -47,6 +47,7 @@ class GitHubIssueRef(BaseModel):
 
 
 class TaskDetails(BaseModel):
+    completion_version: str | None = None
     github_issue: GitHubIssueRef | None = None
     tags: TagList = Field(default_factory=list)
     checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
@@ -182,6 +183,7 @@ class TaskRead(TaskInput):
 
 
 class WorkspaceRead(BaseModel):
+    owner_id: UUID
     tasks: list[TaskRead]
     projects: list[ProjectRead]
     organizer: OrganizerInput = Field(default_factory=OrganizerInput)
@@ -228,6 +230,7 @@ async def workspace(
     )
     organizer = await db.get(TodoOrganizer, user.id)
     return WorkspaceRead(
+        owner_id=user.id,
         tasks=[TaskRead.model_validate(t) for t in tasks],
         projects=[ProjectRead.model_validate(p) for p in projects],
         organizer=OrganizerInput.model_validate(organizer.data if organizer else {}),
@@ -249,7 +252,7 @@ async def create_task(
     if data.project_id:
         await owned_project(db, user.id, data.project_id)
     task = TodoTask(
-        **data.model_dump(),
+        **data.model_dump(exclude={"details": {"completion_version"}}),
         user_id=user.id,
         completed_at=datetime.now(timezone.utc) if data.completed else None,
     )
@@ -271,6 +274,9 @@ async def update_task(
     if data.project_id:
         await owned_project(db, user.id, data.project_id)
     was_completed = task.completed
+    prior_version = (task.details or {}).get("completion_version")
+    if "completion_version" in data.details.model_fields_set and data.details.completion_version != prior_version:
+        raise HTTPException(409, "Task completion changed; reload before saving")
     if task.completed != data.completed:
         task.completed_at = datetime.now(timezone.utc) if data.completed else None
     for key, value in data.model_dump().items():
@@ -279,6 +285,52 @@ async def update_task(
         if key == "details" and "github_issue" not in data.details.model_fields_set:
             value["github_issue"] = (task.details or {}).get("github_issue")
         setattr(task, key, value)
+    task.details = {**(task.details or {}), "completion_version": str(uuid4()) if was_completed != task.completed else prior_version}
+    await add_recurrence_if_needed(db, user.id, task, was_completed)
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+class CompletionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_id: UUID
+    completed: bool
+    base_version: UUID | None
+    mutation_id: UUID
+
+
+@router.patch("/tasks/{task_id}/completion", response_model=TaskRead)
+async def set_task_completion(
+    task_id: UUID,
+    data: CompletionInput,
+    db: AsyncSession = Depends(get_async_session),
+    user: User = Depends(current_active_user),
+):
+    if data.owner_id != user.id:
+        raise HTTPException(403, "Pending change belongs to another account")
+    task = await owned_task(db, user.id, task_id)
+    details = TaskDetails.model_validate(task.details or {})
+    if details.trashed_at:
+        raise HTTPException(409, "Task is in trash")
+    mutation = str(data.mutation_id)
+    if details.completion_version == mutation and task.completed == data.completed:
+        return task
+    base = str(data.base_version) if data.base_version else None
+    if details.completion_version != base or details.completion_version == mutation:
+        raise HTTPException(409, "Completion has changed on the server")
+    was_completed = task.completed
+    if was_completed != data.completed:
+        task.completed_at = datetime.now(timezone.utc) if data.completed else None
+    task.completed = data.completed
+    task.details = {**(task.details or {}), "completion_version": mutation}
+    await add_recurrence_if_needed(db, user.id, task, was_completed)
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+async def add_recurrence_if_needed(db: AsyncSession, user_id: UUID, task: TodoTask, was_completed: bool):
     details = TaskDetails.model_validate(task.details or {})
     if (
         not was_completed
@@ -289,7 +341,7 @@ async def update_task(
         successor = await db.scalar(
             select(TodoTask.id)
             .where(
-                TodoTask.user_id == user.id,
+                TodoTask.user_id == user_id,
                 TodoTask.details["source_task_id"].as_string() == str(task.id),
             )
             .limit(1)
@@ -314,6 +366,7 @@ async def update_task(
                 stage="todo",
                 source_task_id=str(task.id),
                 github_issue=None,
+                completion_version=None,
                 created_at=datetime.now(timezone.utc).isoformat(),
             )
             next_details["checklist"] = [
@@ -321,7 +374,7 @@ async def update_task(
             ]
             db.add(
                 TodoTask(
-                    user_id=user.id,
+                    user_id=user_id,
                     title=task.title,
                     description=task.description,
                     project_id=task.project_id,
@@ -331,9 +384,6 @@ async def update_task(
                     details=next_details,
                 )
             )
-    await db.commit()
-    await db.refresh(task)
-    return task
 
 
 @router.delete("/tasks/{task_id}", status_code=204)

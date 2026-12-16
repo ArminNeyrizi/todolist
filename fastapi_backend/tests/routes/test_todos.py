@@ -200,3 +200,27 @@ async def test_organizer_roundtrip(test_client, authenticated_user):
             "/todos/organizer", json={"dailyGoal": 0}, headers=headers
         )
     ).status_code == 422
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_completion_outbox_preserves_edits_and_rejects_replay_after_undo(test_client, authenticated_user):
+    headers = authenticated_user["headers"]
+    owner = str(authenticated_user["user"].id)
+    task = (await test_client.post("/todos/tasks", json={"title": "Original"}, headers=headers)).json()
+    path = "/todos/tasks/" + task["id"]
+    assert (await test_client.put(path, json={"title": "Renamed elsewhere"}, headers=headers)).status_code == 200
+    op = {"owner_id": owner, "completed": True, "base_version": None, "mutation_id": str(uuid4())}
+    assert (await test_client.patch(path + "/completion", json={**op, "owner_id": str(uuid4())}, headers=headers)).status_code == 403
+    result = await test_client.patch(path + "/completion", json=op, headers=headers)
+    assert result.status_code == 200
+    assert result.json()["title"] == "Renamed elsewhere"
+    assert result.json()["completed"] is True
+    replay = await test_client.patch(path + "/completion", json=op, headers=headers)
+    assert replay.status_code == 200
+    assert replay.json()["completed_at"] == result.json()["completed_at"]
+    undo = {**op, "completed": False, "base_version": op["mutation_id"], "mutation_id": str(uuid4())}
+    assert (await test_client.patch(path + "/completion", json=undo, headers=headers)).status_code == 200
+    assert (await test_client.patch(path + "/completion", json=op, headers=headers)).status_code == 409
+    updated = (await test_client.get("/todos/workspace", headers=headers)).json()
+    assert updated["owner_id"] == owner
+    assert updated["tasks"][0]["completed"] is False

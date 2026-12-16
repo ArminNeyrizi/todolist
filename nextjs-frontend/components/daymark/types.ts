@@ -7,6 +7,7 @@ export type Subtask = { id: string; title: string; done: boolean };
 export type GitHubIssueRef={id:string;repository:string;number:number;url:string};
 export type CatalogTag={id:string;name:string;color:ProjectColor};
 export type TaskDetails = {
+  completion_version?: string | null;
   github_issue?:GitHubIssueRef|null;
   tags: string[]; checklist: Subtask[]; time: string; estimate: number; repeat: Repeat;
   stage: Stage; starred: boolean; section: string; reminder: boolean; reminder_minutes?: number; trashed_at: string | null;
@@ -24,7 +25,7 @@ export type Note = {tags?:string[];id: string; title: string; body: string; upda
 export type FocusSession = {tags?:string[];id:string; task_id:string|null; title:string; minutes:number; finished:string};
 export type SavedFilter = {id:string; name:string; priority:number; tag:string; project_id:string; status:string; due:string};
 export type Organizer = {tag_catalog?:CatalogTag[];habits:Habit[]; goals:Goal[]; notes:Note[]; sessions:FocusSession[]; filters:SavedFilter[]; dailyGoal:number; dismissedReminders:string[]};
-export type Workspace = { tasks: Task[]; projects: Project[]; organizer?: Organizer };
+export type Workspace = { owner_id?: string; tasks: Task[]; projects: Project[]; organizer?: Organizer };
 export type TaskInput = Omit<Task, "id" | "completed_at">;
 export type View = "today" | "inbox" | "upcoming" | "completed" | "all" | "starred" | "trash" | "board" | "planner" | "matrix" | "habits" | "goals" | "notes" | "insights" | "settings" | "time" | "integrations" | "github" | "tags" | "teams" | `project:${string}` | `date:${string}` | `tag:${string}` | `filter:${string}`;
 export const STORAGE_KEY = "daymark-workspace-v1";

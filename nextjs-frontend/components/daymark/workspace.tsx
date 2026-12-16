@@ -25,6 +25,7 @@ import { Teams } from "./teams";
 import { useTimeWorkspace } from "./time-data";
 import type { TeamTask } from "./team-data";
 import { PwaControls } from "./pwa";
+import { overlayCompletions, readCompletions, removeCompletion, storeCompletion, type CompletionEntry } from "./completion-outbox";
 import { logout } from "@/components/actions/logout-action";
 import "./workspace.css";
 import "./v3.css";
@@ -50,9 +51,9 @@ function taskInput(task: Task): TaskInput {
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(`/api/todo/${path}`, {
     method, headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store",
+    body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(18000),
   });
-  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(`Request failed (${response.status})`), {status:response.status});
   return response.status === 204 ? undefined as T : await response.json();
 }
 
@@ -178,6 +179,44 @@ function ProjectForm({ project, t,e, suggestions, busy, onSubmit, onCancel, onDe
 
 export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false }: { mode?: Mode;cloudAvailable?:boolean }) {
   const [ws,setWs]=useState<Workspace>(EMPTY), wsRef=useRef<Workspace>(EMPTY);
+  const [pendingCompletion,setPendingCompletion]=useState({count:0,conflicts:0});
+  const syncingCompletion=useRef(false);
+  const renderWorkspace=useCallback((state:Workspace)=>{
+    wsRef.current=state;
+    let pending:CompletionEntry[]=[];
+    try{if(state.owner_id)pending=readCompletions(localStorage,state.owner_id)}catch{/* storage can be disabled */}
+    setPendingCompletion({count:pending.filter(x=>!x.conflict).length,conflicts:pending.filter(x=>x.conflict).length});
+    setWs(overlayCompletions(state,pending));
+  },[]);
+  const flushCompletions=useCallback(async()=>{
+    const owner=wsRef.current.owner_id;
+    if(!owner||syncingCompletion.current||!navigator.onLine)return;
+    syncingCompletion.current=true;
+    try{
+      const pending=readCompletions(localStorage,owner);
+      const blocked=new Set(pending.filter(x=>x.conflict).map(x=>x.taskId));
+      // Iterate serially so a second toggle can depend on the first token.
+      for(const entry of pending){
+        if(blocked.has(entry.taskId)||wsRef.current.owner_id!==owner)continue;
+        try{
+          const saved=await api<Task>(`tasks/${entry.taskId}/completion`,"PATCH",{
+            owner_id:owner,base_version:entry.base_version,mutation_id:entry.mutation_id,completed:entry.completed});
+          if(wsRef.current.owner_id!==owner)return;
+          removeCompletion(localStorage,entry);
+          const next=wsRef.current;
+          renderWorkspace({...next,tasks:next.tasks.map(x=>x.id===saved.id?saved:x)});
+        }catch(error){
+          const status=(error as {status?:number})?.status;
+          if(status===404||status===409||status===422){
+            storeCompletion(localStorage,{...entry,conflict:true});
+            blocked.add(entry.taskId);
+            renderWorkspace(wsRef.current);
+          }else break;
+        }
+      }
+    }catch{/* Preserve the queue; storage or network can be unavailable. */}
+    finally{syncingCompletion.current=false}
+  },[renderWorkspace]);
   const [incomingTime,setIncomingTime]=useState<TeamTask|null>(null);
   const [now,setNow]=useState(()=>new Date(2026,0,1,12));
   const [ready,setReady]=useState(false),[loadError,setLoadError]=useState(false),[busy,setBusy]=useState(false);
@@ -200,7 +239,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   const announce=useCallback((message:string)=>{setToast(message);if(toastTimeout.current)clearTimeout(toastTimeout.current);toastTimeout.current=setTimeout(()=>setToast(""),4000)},[]);
   function setWorkspace(next:Workspace){
     if(mode==="local"){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(next))}catch{announce(t.saveError);return false}}
-    wsRef.current=next;setWs(next);return true;
+    renderWorkspace(next);return true;
   }
   const load=useCallback(async()=>{
     setReady(false);setLoadError(false);const deviceNow=new Date();setNow(deviceNow);
@@ -211,17 +250,27 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
       else {let old:unknown;const raw=safeStorage.get(STORAGE_KEY);try{old=JSON.parse(raw||"null")}catch{old=null}
         if(raw&&!isWorkspace(old))throw new Error("Invalid storage");state=isWorkspace(old)?old:seedWorkspace(deviceNow);
         safeStorage.set(STORAGE_KEY,JSON.stringify(state));}
-      wsRef.current=state;setWs(state);setReady(true);const integration=new URLSearchParams(location.search).get("integration");if(integration)setView(integration.startsWith("github")?"github":"integrations");
+      renderWorkspace(state);setReady(true);const integration=new URLSearchParams(location.search).get("integration");if(integration)setView(integration.startsWith("github")?"github":"integrations");
     }catch{setLoadError(true)}
-  },[mode]);
+  },[mode,renderWorkspace]);
   useEffect(()=>{const id=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(id)},[load]);
-  useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects,organizer:{...getOrganizer(before),tag_catalog:state.organizer?.tag_catalog??[]}};wsRef.current=next;setWs(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy]);
+  useEffect(()=>{if(mode!=="cloud"||!ready||dialog||busy)return;let alive=true;const refresh=async()=>{if(inflight.current||document.visibilityState!=="visible")return;const before=wsRef.current;try{const state=await api<Workspace>("workspace");if(alive&&!inflight.current&&before===wsRef.current&&isWorkspace(state)){const next={...before,tasks:state.tasks,projects:state.projects,organizer:{...getOrganizer(before),tag_catalog:state.organizer?.tag_catalog??[]}};renderWorkspace(next)}}catch{}};const id=setInterval(()=>void refresh(),30000);return()=>{alive=false;clearInterval(id)}},[mode,ready,dialog,busy,renderWorkspace]);
   useEffect(()=>{const id=window.setInterval(()=>setNow(new Date()),15000);return()=>{clearInterval(id);if(toastTimeout.current)clearTimeout(toastTimeout.current)}},[]);
   useEffect(()=>{
     if(mode!=="local")return;
     const sync=(event:StorageEvent)=>{if(event.key!==STORAGE_KEY||!event.newValue)return;try{const state=JSON.parse(event.newValue);if(isWorkspace(state)){wsRef.current=state;setWs(state)}}catch{/* invalid foreign storage */}};
     window.addEventListener("storage",sync);return()=>window.removeEventListener("storage",sync);
   },[mode]);
+  useEffect(()=>{
+    if(mode!=="cloud"||!ready)return;
+    const sync=()=>void flushCompletions();
+    const storage=()=>renderWorkspace(wsRef.current);
+    const id=window.setInterval(sync,3500);
+    window.addEventListener("online",sync);
+    window.addEventListener("storage",storage);
+    sync();
+    return()=>{clearInterval(id);window.removeEventListener("online",sync);window.removeEventListener("storage",storage)};
+  },[mode,ready,flushCompletions,renderWorkspace]);
   function go(next:View){setView(next);setQuery("");setNavOpen(false);setFilter(emptyFilter());setFilterOpen(false);setDisplay("list");setSelecting(false);setSelected(new Set());setDialog(null)}
   const newTask=(draft?:Partial<TaskInput>)=>setDialog({type:"task",draft});
   const changeLanguage=()=>{const next=lang==="en"?"fa":"en";setLang(next);safeStorage.set("daymark-language",next)};
@@ -281,7 +330,36 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
     try{await persistTask(input,existing);if(close)setDialog(null);announce(t.taskSaved)}catch{announce(t.saveError)}finally{inflight.current=false;setBusy(false)}
   }
   const patchTask=(task:Task,patch:Partial<TaskInput>,details?:Partial<TaskDetails>)=>saveTask({...taskInput(task),...patch,details:{...taskDetails(task),...details}},task,false);
-  const toggleTask=(task:Task)=>void patchTask(task,{completed:!task.completed});
+  function toggleTask(task:Task){
+    const owner=wsRef.current.owner_id;
+    // Recurring completion stays on the existing online path in this slice.
+    if(mode!=="cloud"||!owner||taskDetails(task).repeat!=="none"){void patchTask(task,{completed:!task.completed});return}
+    try{
+      const state=wsRef.current;
+      const outbox=readCompletions(localStorage,owner);
+      if(outbox.some(x=>x.taskId===task.id&&x.conflict)){
+        announce(lang==="fa"?"ابتدا تعارض همگام‌سازی را حل کن":"Resolve the sync conflict first");return;
+      }
+      const current=overlayCompletions(state,outbox).tasks.find(x=>x.id===task.id);
+      if(!current||isTrash(current))return;
+      storeCompletion(localStorage,{owner_id:owner,taskId:task.id,base_version:current.details?.completion_version??null,
+        mutation_id:crypto.randomUUID(),completed:!current.completed,on:new Date().toISOString()});
+      renderWorkspace(state);
+      void flushCompletions();
+    }catch{announce(t.saveError)}
+  }
+  async function discardCompletionConflicts(){
+    const owner=wsRef.current.owner_id;
+    if(!owner||!window.confirm(lang==="fa"?"تغییرهای متعارض محلی کنار گذاشته شوند؟":"Discard the conflicting local changes?"))return;
+    try{
+      const state=await api<Workspace>("workspace");
+      if(!isWorkspace(state)||state.owner_id!==owner||wsRef.current.owner_id!==owner)return;
+      const pending=readCompletions(localStorage,owner);
+      const blocked=new Set(pending.filter(x=>x.conflict).map(x=>x.taskId));
+      pending.filter(x=>blocked.has(x.taskId)).forEach(x=>removeCompletion(localStorage,x));
+      renderWorkspace(state);
+    }catch{announce(t.saveError)}
+  }
   const stageTask=(task:Task,stage:"todo"|"doing"|"done")=>void patchTask(task,{completed:stage==="done"},{stage:stage==="doing"?"doing":"todo"});
   async function deletePermanently(task:Task){
     if(mode==="cloud")await api(`tasks/${task.id}`,"DELETE");
@@ -390,6 +468,10 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
       <header className="dm-topbar"><div className="dm-header-left"><button className="dm-icon dm-menu" aria-label={t.menu} onClick={()=>setNavOpen(true)}><Menu size={23}/></button><span className="dm-top-title">{t.workspace}</span><span className="dm-slash">/</span><strong>{title}</strong></div>
         <div className="dm-header-right"><div className="dm-search"><Search size={17}/><input ref={inputRef} aria-label={t.search} placeholder={t.search} value={query} onChange={ev=>setQuery(ev.target.value)}/>{query?<button className="dm-icon" title={t.clearSearch} aria-label={t.clearSearch} onClick={()=>setQuery("")}><X size={15}/></button>:<kbd><Command size={11}/> K</kbd>}</div><button className="dm-icon dm-bell" title={e.notification} aria-label={e.notification} onClick={()=>setDialog({type:"reminders"})}><Bell size={19}/>{reminders.length>0&&<i>{reminders.length}</i>}</button><button className="dm-language" onClick={changeLanguage}>{t.language}</button><button className="dm-icon dm-theme" title={t.theme} aria-label={t.theme} onClick={changeTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button></div>
       </header>
+      {mode==="cloud"&&(pendingCompletion.count>0||pendingCompletion.conflicts>0)&&<div className="dm-main" role="status">
+        {pendingCompletion.count>0&&<span>{lang==="fa"?"تغییرهای محلی در انتظار همگام‌سازی":"Local changes pending sync"} ({pendingCompletion.count})</span>}
+        {pendingCompletion.conflicts>0&&<button type="button" className="dm-secondary" onClick={()=>void discardCompletionConflicts()}>{lang==="fa"?"تعارض؛ دریافت نسخهٔ سرور و کنار گذاشتن تغییر محلی":"Conflict: reload server version and discard local change"}</button>}
+      </div>}
       <main className={`dm-main ${isTool&&view!=="time"?"dm-main-wide":""} ${isTool&&view==="time"?"dm-main-time":""}`}>
        <div className="dm-center">
         <div className="dm-page-intro"><div><p className="dm-date-line"><span className="dm-live-dot"/>{formatDate(today,lang,{weekday:"long",month:"long",year:"numeric"})}</p><h1>{title}</h1></div><div className="dm-intro-actions">{activeProject&&<button className="dm-icon dm-border-button" title={t.editProject} aria-label={t.editProject} onClick={()=>setDialog({type:"project",project:activeProject})}><Pencil size={17}/></button>}{savedFilter&&<button className="dm-icon dm-border-button" title={e.deleteFilter} onClick={()=>{changeOrganizer({...organizer,filters:organizer.filters.filter(f=>f.id!==savedFilter.id)});go("all")}}><Trash2 size={17}/></button>}{!isTool&&view!=="trash"&&<button className="dm-secondary dm-intro-add" disabled={!ready} onClick={()=>newTask()}><Plus size={18}/>{t.addTask}</button>}</div></div>
