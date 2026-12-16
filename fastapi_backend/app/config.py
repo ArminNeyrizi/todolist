@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     MAIL_FROM: str | None = None
     MAIL_SERVER: str | None = None
     MAIL_PORT: int | None = None
-    MAIL_FROM_NAME: str = "FastAPI template"
+    MAIL_FROM_NAME: str = "Daymark"
     MAIL_STARTTLS: bool = True
     MAIL_SSL_TLS: bool = False
     USE_CREDENTIALS: bool = True

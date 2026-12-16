@@ -1,5 +1,6 @@
 """Authenticated Daymark workspace API; all records are scoped to the owner."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
+from calendar import monthrange
 from typing import Literal
 from uuid import UUID
 
@@ -10,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_async_session
-from app.models import TodoProject, TodoTask, User
+from app.models import TodoProject, TodoTask, TodoOrganizer, User
 from app.users import current_active_user
 
 router = APIRouter(tags=["todos"])
@@ -23,10 +24,102 @@ Title = Annotated[
 ]
 
 
+Tag = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
+]
+ShortId = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+ShortText = Annotated[str, StringConstraints(max_length=240)]
+
+
+class ChecklistItem(BaseModel):
+    id: ShortId
+    title: Title
+    done: bool = False
+
+
+class TaskDetails(BaseModel):
+    tags: list[Tag] = Field(default_factory=list, max_length=12)
+    checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
+    time: str = Field(default="", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$|^$")
+    estimate: int = Field(default=0, ge=0, le=720)
+    repeat: Literal["none", "daily", "weekdays", "weekly", "monthly"] = "none"
+    stage: Literal["todo", "doing"] = "todo"
+    starred: bool = False
+    section: str = Field(default="", max_length=80)
+    reminder: bool = False
+    trashed_at: str | None = Field(default=None, max_length=60)
+    created_at: str = Field(default="", max_length=60)
+    source_task_id: str | None = Field(default=None, max_length=100)
+
+
+class ProjectDetails(BaseModel):
+    description: str = Field(default="", max_length=4000)
+    sections: list[Name] = Field(default_factory=list, max_length=30)
+    starred: bool = False
+
+
+class Habit(BaseModel):
+    id: ShortId
+    title: Title
+    color: Color
+    days: list[date] = Field(max_length=5000)
+    archived: bool = False
+
+
+class Goal(BaseModel):
+    id: ShortId
+    title: Title
+    description: str = Field(max_length=4000)
+    target: int = Field(ge=1, le=100000)
+    progress: int = Field(ge=0, le=100000)
+    due: str = Field(max_length=10)
+    project_id: str | None = Field(max_length=100)
+
+
+class Note(BaseModel):
+    id: ShortId
+    title: ShortText
+    body: str = Field(max_length=20000)
+    updated: datetime
+    pinned: bool = False
+
+
+class FocusSession(BaseModel):
+    id: ShortId
+    task_id: str | None = Field(max_length=100)
+    title: ShortText
+    minutes: int = Field(ge=1, le=720)
+    finished: datetime
+
+
+class SavedFilter(BaseModel):
+    id: ShortId
+    name: Name
+    priority: int = Field(ge=0, le=4)
+    tag: str = Field(max_length=40)
+    project_id: str = Field(max_length=100)
+    status: Literal["any", "open", "done", "doing"]
+    due: Literal["any", "today", "overdue", "undated"]
+
+
+class OrganizerInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    habits: list[Habit] = Field(default_factory=list, max_length=100)
+    goals: list[Goal] = Field(default_factory=list, max_length=100)
+    notes: list[Note] = Field(default_factory=list, max_length=300)
+    sessions: list[FocusSession] = Field(default_factory=list, max_length=3000)
+    filters: list[SavedFilter] = Field(default_factory=list, max_length=50)
+    dailyGoal: int = Field(default=5, ge=1, le=100)
+    dismissedReminders: list[Annotated[str, StringConstraints(max_length=300)]] = Field(
+        default_factory=list, max_length=2000
+    )
+
+
 class ProjectInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Name
     color: Color = "blue"
+    details: ProjectDetails = Field(default_factory=ProjectDetails)
 
 
 class ProjectRead(ProjectInput):
@@ -42,6 +135,7 @@ class TaskInput(BaseModel):
     priority: int = Field(default=4, ge=1, le=4)
     project_id: UUID | None = None
     completed: bool = False
+    details: TaskDetails = Field(default_factory=TaskDetails)
 
 
 class TaskRead(TaskInput):
@@ -53,6 +147,7 @@ class TaskRead(TaskInput):
 class WorkspaceRead(BaseModel):
     tasks: list[TaskRead]
     projects: list[ProjectRead]
+    organizer: OrganizerInput = Field(default_factory=OrganizerInput)
 
 
 async def owned_project(db: AsyncSession, user_id: UUID, project_id: UUID):
@@ -69,7 +164,9 @@ async def owned_project(db: AsyncSession, user_id: UUID, project_id: UUID):
 
 async def owned_task(db: AsyncSession, user_id: UUID, task_id: UUID):
     result = await db.execute(
-        select(TodoTask).where(TodoTask.id == task_id, TodoTask.user_id == user_id)
+        select(TodoTask)
+        .where(TodoTask.id == task_id, TodoTask.user_id == user_id)
+        .with_for_update()
     )
     task = result.scalar_one_or_none()
     if task is None:
@@ -92,9 +189,11 @@ async def workspace(
         .where(TodoProject.user_id == user.id)
         .order_by(TodoProject.name)
     )
+    organizer = await db.get(TodoOrganizer, user.id)
     return WorkspaceRead(
         tasks=[TaskRead.model_validate(t) for t in tasks],
         projects=[ProjectRead.model_validate(p) for p in projects],
+        organizer=OrganizerInput.model_validate(organizer.data if organizer else {}),
     )
 
 
@@ -127,10 +226,64 @@ async def update_task(
     task = await owned_task(db, user.id, task_id)
     if data.project_id:
         await owned_project(db, user.id, data.project_id)
+    was_completed = task.completed
     if task.completed != data.completed:
         task.completed_at = datetime.now(timezone.utc) if data.completed else None
     for key, value in data.model_dump().items():
+        if key == "details" and "details" not in data.model_fields_set:
+            continue
         setattr(task, key, value)
+    details = TaskDetails.model_validate(task.details or {})
+    if (
+        not was_completed
+        and task.completed
+        and details.repeat != "none"
+        and not details.trashed_at
+    ):
+        successor = await db.scalar(
+            select(TodoTask.id)
+            .where(
+                TodoTask.user_id == user.id,
+                TodoTask.details["source_task_id"].as_string() == str(task.id),
+            )
+            .limit(1)
+        )
+        if successor is None:
+            base = task.due_date or datetime.now(timezone.utc).date()
+            if details.repeat == "monthly":
+                year, month = (
+                    (base.year + 1, 1)
+                    if base.month == 12
+                    else (base.year, base.month + 1)
+                )
+                next_date = date(year, month, min(base.day, monthrange(year, month)[1]))
+            else:
+                next_date = base + timedelta(
+                    days=7 if details.repeat == "weekly" else 1
+                )
+                while details.repeat == "weekdays" and next_date.weekday() >= 5:
+                    next_date += timedelta(days=1)
+            next_details = details.model_dump()
+            next_details.update(
+                stage="todo",
+                source_task_id=str(task.id),
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            next_details["checklist"] = [
+                {**item, "done": False} for item in next_details["checklist"]
+            ]
+            db.add(
+                TodoTask(
+                    user_id=user.id,
+                    title=task.title,
+                    description=task.description,
+                    project_id=task.project_id,
+                    priority=task.priority,
+                    due_date=next_date,
+                    completed=False,
+                    details=next_details,
+                )
+            )
     await db.commit()
     await db.refresh(task)
     return task
@@ -170,6 +323,8 @@ async def update_project(
 ):
     project = await owned_project(db, user.id, project_id)
     project.name, project.color = data.name, data.color
+    if "details" in data.model_fields_set:
+        project.details = data.details.model_dump()
     await db.commit()
     await db.refresh(project)
     return project
@@ -190,3 +345,22 @@ async def delete_project(
     await db.delete(project)
     await db.commit()
     return Response(status_code=204)
+
+
+@router.put("/organizer", response_model=OrganizerInput)
+async def save_organizer(
+    data: OrganizerInput,
+    db: AsyncSession = Depends(get_async_session),
+    user: User = Depends(current_active_user),
+):
+    for goal in data.goals:
+        if goal.progress > goal.target:
+            raise HTTPException(422, "Goal progress exceeds target")
+    organizer = await db.get(TodoOrganizer, user.id)
+    payload = data.model_dump(mode="json")
+    if organizer is None:
+        db.add(TodoOrganizer(user_id=user.id, data=payload))
+    else:
+        organizer.data = payload
+    await db.commit()
+    return data

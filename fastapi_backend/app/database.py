@@ -1,5 +1,4 @@
 from typing import AsyncGenerator
-from urllib.parse import urlparse
 
 from fastapi import Depends
 from fastapi_users.db import SQLAlchemyUserDatabase
@@ -7,16 +6,11 @@ from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .config import settings
+from .db_url import async_database_url
 from .models import Base, User
 
 
-parsed_db_url = urlparse(settings.DATABASE_URL)
-
-async_db_connection_url = (
-    f"postgresql+asyncpg://{parsed_db_url.username}:{parsed_db_url.password}@"
-    f"{parsed_db_url.hostname}{':' + str(parsed_db_url.port) if parsed_db_url.port else ''}"
-    f"{parsed_db_url.path}"
-)
+async_db_connection_url = async_database_url(settings.DATABASE_URL)
 
 # Disable connection pooling for serverless environments like Vercel
 engine = create_async_engine(async_db_connection_url, poolclass=NullPool)

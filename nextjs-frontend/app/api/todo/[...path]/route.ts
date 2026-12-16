@@ -8,6 +8,7 @@ async function proxyTodo(request: NextRequest, context: { params: Promise<{ path
   const isAllowed =
     (request.method === "GET" && joined === "workspace") ||
     (request.method === "POST" && /^(tasks|projects)$/.test(joined)) ||
+    (request.method === "PUT" && joined === "organizer") ||
     (["PUT", "DELETE"].includes(request.method) && /^(tasks|projects)\/[0-9a-f-]{36}$/i.test(joined));
   if (!isAllowed) return NextResponse.json({ detail: "Not found" }, { status: 404 });
   // Cookie-based mutations must originate from this application.

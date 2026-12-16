@@ -1,15 +1,15 @@
 import asyncio
 import os
-from urllib.parse import urlparse
 
 from logging.config import fileConfig
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.models import Base
+from app.db_url import async_database_url
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -40,15 +40,7 @@ database_url = os.getenv("DATABASE_URL")
 if not database_url:
     raise ValueError("DATABASE_URL environment variable is not set!")
 
-parsed_db_url = urlparse(database_url)
-
-async_db_connection_url = (
-    f"postgresql+asyncpg://{parsed_db_url.username}:{parsed_db_url.password}@"
-    f"{parsed_db_url.hostname}{':' + str(parsed_db_url.port) if parsed_db_url.port else ''}"
-    f"{parsed_db_url.path}"
-)
-
-config.set_main_option("sqlalchemy.url", async_db_connection_url)
+async_db_connection_url = async_database_url(database_url)
 
 
 def run_migrations_offline() -> None:
@@ -63,7 +55,7 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
+    url = async_db_connection_url
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -88,11 +80,7 @@ async def run_async_migrations() -> None:
 
     """
 
-    connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_async_engine(async_db_connection_url, poolclass=pool.NullPool)
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

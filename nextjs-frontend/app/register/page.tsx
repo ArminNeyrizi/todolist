@@ -24,10 +24,10 @@ export default function Page() {
         <Card className="w-full max-w-sm rounded-lg shadow-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl font-semibold text-gray-800 dark:text-white">
-              Sign Up
+              Create your Daymark account
             </CardTitle>
             <CardDescription className="text-sm text-gray-600 dark:text-gray-400">
-              Enter your email and password below to create your account.
+              Your personal workspace, available across devices.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-6 p-6">
@@ -63,6 +63,7 @@ export default function Page() {
                 className="border-gray-300 dark:border-gray-600"
               />
               <FieldError state={state} field="password" />
+              <p className="text-xs text-gray-500">At least 8 characters, including an uppercase letter and a symbol. Keep your password safe — email recovery is not configured.</p>
             </div>
             <SubmitButton text="Sign Up" />
             <FormError state={state} />

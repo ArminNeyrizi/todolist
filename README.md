@@ -2,14 +2,23 @@
 
 A personal task workspace — built for clarity and focused work. Daymark is the working name for this project.
 
-## MVP
+## Daymark 2.0
 
 - Today, inbox, upcoming and completed views, project lists and calendar
 - Create, edit, complete, prioritize, search and delete tasks
-- Custom projects, daily progress and weekly activity
-- Focus timer with 25-minute, 50-minute and short break modes
+- Custom projects, color, sections, progress, and favorites
+- Kanban, weekly and monthly planner, priority matrix, reusable filters, bulk actions, and trash
+- Task checklists, tags, recurring schedules, estimates, reminders while the app is open, and quick capture
+- Habit tracking, measurable goals, notes, charts, and completion targets
+- Custom focus timer and session records
+- JSON backup and restore for local workspaces, CSV exports, and an installable PWA with an offline guest shell
 - Responsive interface, light/dark themes, English and Persian (RTL)
 - Local guest workspace with optional sample data; a separate, authenticated cloud workspace with FastAPI and PostgreSQL
+
+## Live applications
+
+- [Daymark web](https://todolist-hazel-eight-55.vercel.app/)
+- [FastAPI API reference](https://todolist-api-phi.vercel.app/docs)
 
 ## Stack
 
@@ -40,7 +49,7 @@ uv run fastapi dev app/main.py
 
 Copy `nextjs-frontend/.env.example` to `nextjs-frontend/.env.local` and set `API_BASE_URL` to the FastAPI server (for example, `http://localhost:8000`). Restart the frontend and create an account.
 
-The cloud workspace uses authenticated, owner-scoped API endpoints under `/todos`. FastAPI's interactive API docs are available at `/docs` when enabled. Guest data is not automatically uploaded to the cloud. A production database, deployment, native Android and Windows clients, and offline cross-device sync are not included in this MVP.
+The cloud workspace uses authenticated, owner-scoped API endpoints under `/todos`. FastAPI's interactive API docs are available at `/docs` when enabled. Cloud data is stored in an independent Neon PostgreSQL database. Guest data remains separate and is not automatically uploaded to the cloud. Native Android and Windows clients, background push notifications, email recovery, and offline cloud synchronization are not included in this release. The PWA is installable on supported devices.
 
 ## Foundation
 

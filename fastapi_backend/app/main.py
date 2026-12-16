@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi_pagination import add_pagination
 from .schemas import UserCreate, UserRead, UserUpdate
 from .users import auth_backend, fastapi_users, AUTH_URL_PATH
@@ -7,8 +7,13 @@ from .utils import simple_generate_unique_route_id
 from app.routes.items import router as items_router
 from app.routes.todos import router as todos_router
 from app.config import settings
+from app.database import get_async_session
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 app = FastAPI(
+    title="Daymark API",
+    version="2.0.0",
     generate_unique_id_function=simple_generate_unique_route_id,
     openapi_url=settings.OPENAPI_URL,
 )
@@ -53,3 +58,16 @@ app.include_router(
 app.include_router(items_router, prefix="/items")
 app.include_router(todos_router, prefix="/todos")
 add_pagination(app)
+
+@app.get("/")
+async def api_root():
+    return {"name": "Daymark API", "version": "2.0.0", "docs": "/docs"}
+
+
+@app.get("/health")
+async def health(db: AsyncSession = Depends(get_async_session)):
+    try:
+        await db.execute(text('SELECT 1 FROM todo_organizers LIMIT 1'))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok", "database": "ok"}

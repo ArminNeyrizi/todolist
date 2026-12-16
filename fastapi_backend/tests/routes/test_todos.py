@@ -75,6 +75,23 @@ async def test_other_users_cannot_access_tasks_or_projects(
             headers=headers,
         )
     ).json()
+    assert (
+        await test_client.put(
+            "/todos/organizer",
+            json={
+                "notes": [
+                    {
+                        "id": "private-note",
+                        "title": "Private",
+                        "body": "Private text",
+                        "updated": "2026-12-16T00:00:00Z",
+                        "pinned": True,
+                    }
+                ]
+            },
+            headers=headers,
+        )
+    ).status_code == 200
     other = User(
         id=uuid4(),
         email="other@example.com",
@@ -88,7 +105,8 @@ async def test_other_users_cannot_access_tasks_or_projects(
     token = await get_jwt_strategy().write_token(other)
     other_headers = {"Authorization": f"Bearer {token}"}
     state = (await test_client.get("/todos/workspace", headers=other_headers)).json()
-    assert state == {"tasks": [], "projects": []}
+    assert state["tasks"] == [] and state["projects"] == []
+    assert state["organizer"]["notes"] == []
     assert (
         await test_client.delete(f"/todos/tasks/{task['id']}", headers=other_headers)
     ).status_code == 404
@@ -104,3 +122,81 @@ async def test_other_users_cannot_access_tasks_or_projects(
             headers=other_headers,
         )
     ).status_code == 404
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_repeat_and_rich_details(test_client, authenticated_user):
+    headers = authenticated_user["headers"]
+    payload = {
+        "title": "Study",
+        "due_date": "2026-12-16",
+        "details": {
+            "repeat": "daily",
+            "time": "09:00",
+            "estimate": 30,
+            "tags": ["study"],
+            "starred": True,
+            "checklist": [{"id": "sub-1", "title": "Read", "done": True}],
+        },
+    }
+    task = (
+        await test_client.post("/todos/tasks", json=payload, headers=headers)
+    ).json()
+    assert task["details"]["starred"] is True
+    path = f"/todos/tasks/{task['id']}"
+    result = await test_client.put(
+        path, json={**payload, "completed": True}, headers=headers
+    )
+    assert result.status_code == 200
+    state = (await test_client.get("/todos/workspace", headers=headers)).json()
+    assert len(state["tasks"]) == 2
+    next_task = next(t for t in state["tasks"] if t["id"] != task["id"])
+    assert next_task["due_date"] == "2026-12-17"
+    assert next_task["details"]["checklist"][0]["done"] is False
+    assert next_task["details"]["source_task_id"] == task["id"]
+    await test_client.put(path, json=payload, headers=headers)
+    await test_client.put(path, json={**payload, "completed": True}, headers=headers)
+    assert (
+        len(
+            (await test_client.get("/todos/workspace", headers=headers)).json()["tasks"]
+        )
+        == 2
+    )
+    assert (
+        await test_client.post(
+            "/todos/tasks",
+            json={"title": "Bad", "details": {"estimate": -1}},
+            headers=headers,
+        )
+    ).status_code == 422
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_organizer_roundtrip(test_client, authenticated_user):
+    headers = authenticated_user["headers"]
+    data = {
+        "dailyGoal": 7,
+        "habits": [
+            {"id": "habit", "title": "Study", "color": "violet", "days": ["2026-12-16"]}
+        ],
+        "notes": [
+            {
+                "id": "note",
+                "title": "Ideas",
+                "body": "Remember",
+                "updated": "2026-12-16T10:00:00Z",
+            }
+        ],
+    }
+    assert (
+        await test_client.put("/todos/organizer", json=data, headers=headers)
+    ).status_code == 200
+    state = (await test_client.get("/todos/workspace", headers=headers)).json()
+    assert state["organizer"]["dailyGoal"] == 7
+    assert state["organizer"]["habits"][0]["days"] == ["2026-12-16"]
+    assert state["organizer"]["notes"][0]["body"] == "Remember"
+    assert (
+        await test_client.put(
+            "/todos/organizer", json={"dailyGoal": 0}, headers=headers
+        )
+    ).status_code == 422

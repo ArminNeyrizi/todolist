@@ -1,0 +1,88 @@
+import "@testing-library/jest-dom";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import DaymarkWorkspace from "../components/daymark/workspace";
+import { STORAGE_KEY, blankDetails, blankOrganizer, capture, dateKey, habitStreak, isWorkspace, nextOccurrence, seedWorkspace, type Workspace } from "../components/daymark/types";
+jest.mock("../components/actions/logout-action", () => ({ logout: jest.fn() }));
+let seq=0;
+const stored=():Workspace=>JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+beforeEach(()=>{
+  localStorage.clear();seq=0;
+  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value(){this.setAttribute("open","")}});
+  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value(){this.removeAttribute("open")}});
+  Object.defineProperty(window.crypto,"randomUUID",{configurable:true,value:()=>`12345678-1234-4234-8234-${String(++seq).padStart(12,"0")}`});
+  window.confirm=jest.fn(()=>true);
+  localStorage.setItem(STORAGE_KEY,JSON.stringify({tasks:[],projects:[],organizer:blankOrganizer()}))
+});
+async function ready(){const result=render(<DaymarkWorkspace/>);await waitFor(()=>expect(screen.getAllByRole("button",{name:"New task"})[0]).toBeEnabled());return result;}
+test("quick capture, recurrence, favorites, trash and restoration",async()=>{
+  await ready();
+  fireEvent.change(screen.getByRole("textbox",{name:"Quick capture"}),{target:{value:"Write agenda today #work !p1 @09:00 ~30m"}});
+  fireEvent.submit(screen.getByRole("textbox",{name:"Quick capture"}).closest("form")!);
+  await waitFor(()=>expect(stored().tasks[0].title).toBe("Write agenda"));
+  expect(stored().tasks[0].details?.estimate).toBe(30);
+  fireEvent.click(screen.getByRole("button",{name:"Favorite: Write agenda"}));
+  await waitFor(()=>expect(stored().tasks[0].details?.starred).toBe(true));
+  fireEvent.click(screen.getByRole("button",{name:"Edit task: Write agenda"}));
+  const dialog=screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Repeat"),{target:{value:"daily"}});
+  fireEvent.change(within(dialog).getByPlaceholderText("New step"),{target:{value:"Outline"}});
+  fireEvent.click(within(dialog).getByRole("button",{name:"Add step"}));
+  fireEvent.click(within(dialog).getByRole("button",{name:"Save task"}));
+  await waitFor(()=>expect(stored().tasks[0].details?.checklist.length).toBe(1));
+  fireEvent.click(screen.getByRole("button",{name:"Mark complete: Write agenda"}));
+  await waitFor(()=>expect(stored().tasks.length).toBe(2));
+  const next=stored().tasks.find(t=>!t.completed)!;
+  expect(next.due_date).toBe(nextOccurrence(dateKey(),"daily",new Date()));
+  fireEvent.click(screen.getByRole("button",{name:"Edit task: Write agenda"}));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Move to trash"}));
+  await waitFor(()=>expect(stored().tasks.some(t=>!!t.details?.trashed_at)).toBe(true));
+  fireEvent.click(screen.getByRole("button",{name:/^Trash/}));
+  fireEvent.click(screen.getByRole("button",{name:"Restore"}));
+  await waitFor(()=>expect(stored().tasks.every(t=>!t.details?.trashed_at)).toBe(true));
+});
+test("creates a habit, goal, and note and keeps them after remount",async()=>{
+  const {unmount}=await ready();
+  fireEvent.click(screen.getByRole("button",{name:"Habits"}));
+  fireEvent.change(screen.getByPlaceholderText("New habit"),{target:{value:"Read"}});
+  fireEvent.click(screen.getByRole("button",{name:"Add"}));
+  await waitFor(()=>expect(stored().organizer?.habits.length).toBe(1));
+  fireEvent.click(screen.getByRole("button",{name:"Read "+dateKey()}));
+  await waitFor(()=>expect(stored().organizer?.habits[0].days).toContain(dateKey()));
+  fireEvent.click(screen.getByRole("button",{name:"Goals"}));
+  fireEvent.click(screen.getByRole("button",{name:"New goal"}));
+  fireEvent.change(screen.getByLabelText("Goal name"),{target:{value:"Launch"}});
+  fireEvent.click(screen.getByRole("button",{name:"Save goal"}));
+  await waitFor(()=>expect(stored().organizer?.goals[0].title).toBe("Launch"));
+  fireEvent.click(screen.getByRole("button",{name:"Progress +"}));
+  expect(stored().organizer?.goals[0].progress).toBe(1);
+  fireEvent.click(screen.getByRole("button",{name:"Notes"}));
+  fireEvent.click(screen.getByRole("button",{name:"New note"}));
+  fireEvent.change(screen.getByLabelText("Note title"),{target:{value:"Plan"}});
+  fireEvent.change(screen.getByPlaceholderText("Write your thoughts…"),{target:{value:"Something valuable"}});
+  fireEvent.click(screen.getByRole("button",{name:"Save note"}));
+  await waitFor(()=>expect(stored().organizer?.notes[0].body).toBe("Something valuable"));
+  unmount();await ready();fireEvent.click(screen.getByRole("button",{name:"Notes"}));
+  expect(await screen.findByText("Something valuable")).toBeInTheDocument();
+});
+test("board status and planner calendar are interactive",async()=>{
+  localStorage.setItem(STORAGE_KEY,JSON.stringify({tasks:[{id:"task",title:"Plan sprint",description:"",due_date:dateKey(),project_id:null,priority:2,completed:false,completed_at:null,details:blankDetails()}],projects:[],organizer:blankOrganizer()}));
+  await ready();
+  fireEvent.click(screen.getAllByRole("button",{name:"Board"})[0]);
+  fireEvent.change(screen.getByLabelText("Status"),{target:{value:"doing"}});
+  expect(stored().tasks[0].details?.stage).toBe("doing");
+  fireEvent.click(screen.getByRole("button",{name:"Planner"}));
+  expect(await screen.findByText("Plan sprint")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Month"}));
+  expect(screen.getByText("Plan sprint")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Priority matrix"}));
+  expect(screen.getByText("Urgent & important")).toBeInTheDocument();
+});
+test("validates backups and date boundaries",()=>{
+ const date=new Date(2026,0,31,12);
+ expect(nextOccurrence("2026-01-31","monthly",date)).toBe("2026-02-28");
+ expect(nextOccurrence("2026-01-30","weekdays",date)).toBe("2026-02-02");
+ expect(capture("Task tomorrow #study !p2 @10:30 ~45m",date,[],{due_date:null,project_id:null})).toMatchObject({title:"Task",due_date:"2026-02-01",priority:2,details:{tags:["study"],time:"10:30",estimate:45}});
+ expect(isWorkspace(seedWorkspace(date))).toBe(true);
+ expect(isWorkspace({tasks:[],projects:[],organizer:{}})).toBe(false);
+ expect(habitStreak({id:"h",title:"Test",color:"blue",days:["2026-01-30","2026-01-29"],archived:false},date)).toBe(2);
+});

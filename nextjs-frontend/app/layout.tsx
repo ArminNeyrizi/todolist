@@ -15,7 +15,9 @@ const geistMono = localFont({
 
 export const metadata: Metadata = {
   title: "Daymark — Your day, in motion",
-  description: "A focused workspace for tasks, projects, and your day.",
+  description: "Tasks, planning, habits, goals, notes and focus — all in one workspace.",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icons/daymark-192.png", apple: "/icons/daymark-192.png" },
 };
 
 export default function RootLayout({

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     Index,
     CheckConstraint,
+    JSON,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
@@ -50,6 +51,7 @@ class TodoProject(Base):
     )
     name = Column(String(80), nullable=False)
     color = Column(String(12), nullable=False, default="blue")
+    details = Column(JSON, nullable=False, default=dict)
     __table_args__ = (Index("ix_todo_projects_user", "user_id"),)
 
 
@@ -71,6 +73,7 @@ class TodoTask(Base):
     priority = Column(Integer, nullable=False, default=4)
     completed = Column(Boolean, nullable=False, default=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
+    details = Column(JSON, nullable=False, default=dict)
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -80,3 +83,11 @@ class TodoTask(Base):
         Index("ix_todo_tasks_user", "user_id"),
         CheckConstraint("priority BETWEEN 1 AND 4", name="ck_todo_task_priority"),
     )
+
+
+class TodoOrganizer(Base):
+    __tablename__ = "todo_organizers"
+    user_id = Column(
+        UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+    )
+    data = Column(JSON(), nullable=False, default=dict)

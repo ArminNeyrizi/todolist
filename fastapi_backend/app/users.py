@@ -37,12 +37,13 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     async def on_after_forgot_password(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        await send_reset_password_email(user, token)
+        if settings.MAIL_SERVER and settings.MAIL_FROM and settings.MAIL_PORT:
+            await send_reset_password_email(user, token)
 
     async def on_after_request_verify(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        print(f"Verification requested for user {user.id}. Verification token: {token}")
+        print(f"Verification requested for user {user.id}.")
 
     async def validate_password(
         self,

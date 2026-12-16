@@ -24,10 +24,10 @@ export default function Page() {
         <Card className="w-full max-w-sm rounded-lg shadow-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl font-semibold text-gray-800 dark:text-white">
-              Login
+              Sign in to Daymark
             </CardTitle>
             <CardDescription className="text-sm text-gray-600 dark:text-gray-400">
-              Enter your email below to log in to your account.
+              Sync your tasks, plans, and notes across devices.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-6 p-6">
@@ -36,7 +36,7 @@ export default function Page() {
                 htmlFor="username"
                 className="text-gray-700 dark:text-gray-300"
               >
-                Username
+                Email
               </Label>
               <Input
                 id="username"
@@ -63,15 +63,11 @@ export default function Page() {
                 className="border-gray-300 dark:border-gray-600"
               />
               <FieldError state={state} field="password" />
-              <Link
-                href="/password-recovery"
-                className="ml-auto inline-block text-sm text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-500"
-              >
-                Forgot your password?
-              </Link>
+              <p className="text-xs text-gray-500">Email-based password recovery is not yet configured.</p>
             </div>
             <SubmitButton text="Sign In" />
             <FormError state={state} />
+            <Link href="/" className="text-center text-sm text-gray-500 hover:underline">Continue with local workspace</Link>
             <div className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
               Don&apos;t have an account?{" "}
               <Link
