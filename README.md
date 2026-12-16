@@ -2,6 +2,13 @@
 
 A personal task workspace — built for clarity and focused work. Daymark is the working name for this project.
 
+## Daymark 6.0
+
+- Always-visible task date, time, alarm (up to 24 hours before), and tags.
+- Personal tag center across tasks, projects, habits, notes, goals, focus sessions, time blocks and logs; team-local tags for groups, projects, tasks and timesheets.
+- Assigned team-task reminders, with browser notification permission and optional sound while the app runs.
+- [Native client architecture](docs/architecture.md) · [API contract](docs/api-contract.md) · [Data and scheduling](docs/data-model.md) · [Android/Windows/iOS guide](docs/native-development.md) · [Testing and releases](docs/testing-release.md) · [OpenAPI JSON](docs/openapi.json).
+
 ## Daymark 4.0
 
 - Today, inbox, upcoming and completed views, project lists and calendar

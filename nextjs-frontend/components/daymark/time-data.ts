@@ -44,11 +44,11 @@ export function autoPlan(tasks:Task[],blocks:BlockEntry[],day:string,settings:Ti
     if(workload+duration>limit)continue;
     const start=desired!==null&&desired>=settings.workStart&&desired+duration<=settings.workEnd&&!padded().some(x=>overlap(x,{start:desired,duration:duration+buffer}))?desired:freeSlot(padded(),duration+buffer,settings.workStart,settings.workEnd);
     if(start===null)continue;
-    const block={...initialBlock(day,start,duration),title:task.title,task_id:task.id};added.push(block);taken.push(block);workload+=duration;
+    const block={...initialBlock(day,start,duration),title:task.title,task_id:task.id,tags:d.tags};added.push(block);taken.push(block);workload+=duration;
   }
   return added;
 }
-export function legacyLog(s:FocusSession):TimeLog{return {kind:"log",title:s.title||"Focus session",started:new Date(new Date(s.finished).getTime()-s.minutes*60000).toISOString(),minutes:s.minutes,method:"pomodoro",task_id:s.task_id,project_id:null,notes:"",category:"focus"}}
+export function legacyLog(s:FocusSession):TimeLog{return {kind:"log",title:s.title||"Focus session",started:new Date(new Date(s.finished).getTime()-s.minutes*60000).toISOString(),minutes:s.minutes,method:"pomodoro",task_id:s.task_id,project_id:null,notes:"",category:"focus",tags:s.tags??[]}}
 export const onDate=(log:TimeLog,day:string)=>dateKey(new Date(log.started))===day;
 export async function daymarkApi<T>(path:string,method="GET",body?:unknown):Promise<T>{
   const response=await fetch("/api/daymark/"+path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});

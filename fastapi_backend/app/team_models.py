@@ -42,6 +42,7 @@ class TeamGroup(Base):
     description = Column(Text, nullable=False, default="")
     color = Column(String(12), nullable=False, default="blue")
     archived = Column(Boolean, nullable=False, default=False)
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
     __table_args__ = (Index("ix_dm_groups_team", "team_id"),)
 
 
@@ -60,6 +61,7 @@ class TeamProject(Base):
     description = Column(Text, nullable=False, default="")
     color = Column(String(12), nullable=False, default="blue")
     archived = Column(Boolean, nullable=False, default=False)
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
     __table_args__ = (Index("ix_dm_projects_team", "team_id"),)
 
 
@@ -74,6 +76,8 @@ class TeamTask(Base):
     status = Column(String(12), nullable=False, default="todo")
     priority = Column(Integer, nullable=False, default=4)
     due_date = Column(Date)
+    due_time = Column(String(5), nullable=False, default="", server_default="")
+    alarm_minutes = Column(Integer, nullable=True)
     estimate = Column(Integer, nullable=False, default=0)
     assignees = Column(JSON, nullable=False, default=list)
     checklist = Column(JSON, nullable=False, default=list)
@@ -164,6 +168,7 @@ class TeamWorkLog(Base):
     version = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
     __table_args__ = (
         CheckConstraint("status IN ('draft','active','paused','submitted','approved','rejected')", name="ck_dm_work_status"),
         CheckConstraint("seconds BETWEEN 0 AND 86400", name="ck_dm_work_seconds"),

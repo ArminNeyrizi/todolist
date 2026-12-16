@@ -7,6 +7,13 @@ frontend TypeScript client, `nextjs-frontend`.
     The backend and the frontend are versioned together, that is, they have the same version number.
     When you update the backend, you should also update the frontend to the same version.
 
+## Daymark 6.0 — December 16, 2026
+
+- Resource-wide tags and a personal tag center.
+- Visible task scheduling, configurable early alarms and assigned team reminders.
+- Additive team schema migration `d6f8c90124b2`.
+- Native architecture, domain and API documentation with machine-readable schema.
+
 ## 0.0.8 <small>December 17, 2025</small> {id="0.0.8"}
 
 - Upgrade Next.js version to latest version

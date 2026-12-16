@@ -235,7 +235,7 @@ async def mcp(request: Request, db: Db):
         requested = params.get("protocolVersion")
         version = requested if requested in ("2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18"
         return reply({"protocolVersion": version, "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "daymark", "version": "5.0.0"}})
+                      "serverInfo": {"name": "daymark", "version": "6.0.0"}})
     if method == "ping":
         return reply({})
     if method == "tools/list":
@@ -255,7 +255,7 @@ async def mcp(request: Request, db: Db):
 
 
 @router.get("/.well-known/oauth-protected-resource")
-@router.get("/.well-known/oauth-protected-resource/mcp")
+@router.get("/.well-known/oauth-protected-resource/mcp", operation_id="integrations-protected_resource_mcp")
 async def protected_resource():
     return {"resource": resource(), "authorization_servers": [api_url()], "scopes_supported": ["read", "write"],
             "bearer_methods_supported": ["header"]}

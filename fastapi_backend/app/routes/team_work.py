@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import select, func
 
 from app.models import User
-from app.routes.todos import Title
+from app.routes.todos import Title, TagList
 from app.routes.teams import Actor, Db, Strict, CommentInput, ADMIN, EDIT, access, entity, record, values
 from app.team_models import TeamWorkLog, TeamCapacity, TeamMessage, TeamMember, TeamTask, TeamProject, now
 
@@ -24,6 +24,7 @@ class WorkInput(Strict):
     category: Category = "focus"
     billable: bool = False
     notes: str = Field(default="", max_length=4000)
+    tags: TagList = Field(default_factory=list)
     start_timer: bool = False
 
 
@@ -50,7 +51,7 @@ class MessagePin(Strict):
 
 
 def work_read(row):
-    return values(row, "id user_id task_id title work_date seconds running_since status category billable notes review_note reviewer_id version created_at updated_at")
+    return values(row, "id user_id task_id title work_date seconds running_since status category billable notes tags review_note reviewer_id version created_at updated_at")
 
 
 def message_read(row):
@@ -104,7 +105,7 @@ async def create_work(team_id: UUID, data: WorkInput, db: Db, user: Actor):
         work_date=data.work_date, seconds=0 if data.start_timer else data.minutes*60,
         running_since=now() if data.start_timer else None,
         status="active" if data.start_timer else "draft",
-        category=data.category, billable=data.billable, notes=data.notes)
+        category=data.category, billable=data.billable, notes=data.notes, tags=data.tags)
     db.add(row)
     await db.commit()
     return work_read(row)
@@ -123,6 +124,8 @@ async def edit_work(team_id: UUID, log_id: UUID, data: WorkUpdate, db: Db, user:
     await valid_task(db, team_id, data.task_id)
     for k in ("title","task_id","work_date","category","billable","notes"):
         setattr(row, k, getattr(data, k))
+    if "tags" in data.model_fields_set:
+        row.tags = data.tags
     row.seconds = data.minutes*60
     row.version += 1
     row.updated_at = now()

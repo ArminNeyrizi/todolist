@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_async_session
 from app.models import TodoTask, TodoProject, User
-from app.routes.todos import Color, Title
+from app.routes.todos import Color, Title, TagList
 from app.team_models import TimeEntry, now
 from app.users import current_active_user
 
@@ -38,7 +38,7 @@ class Block(Strict):
     skipped: list[date] = Field(default_factory=list, max_length=1000)
     notes: str = Field(default="", max_length=4000)
     remind: bool = False
-    tags: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=12)
+    tags: TagList = Field(default_factory=list)
     alarm_minutes: int | None = Field(default=None, ge=0, le=60)
 
     @model_validator(mode="after")
@@ -58,7 +58,7 @@ class Log(Strict):
     project_id: UUID | None = None
     notes: str = Field(default="", max_length=4000)
     category: Literal["focus","meeting","admin","learning","personal","break","other"] = "other"
-    tags: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=12)
+    tags: TagList = Field(default_factory=list)
     billable: bool = False
     distractions: int = Field(default=0, ge=0, le=999)
     energy: int | None = Field(default=None, ge=1, le=5)

@@ -17,7 +17,7 @@ from app.team_models import (
     TeamComment, TeamInvite, TeamActivity, TeamWorkLog, TeamCapacity, now,
 )
 from app.users import current_active_user
-from app.routes.todos import ChecklistItem, Color, Name, Title, Tag
+from app.routes.todos import ChecklistItem, Color, Name, Title, TagList
 
 router = APIRouter(tags=["teams"])
 Role = Literal["admin", "member", "viewer"]
@@ -35,12 +35,14 @@ class TeamInput(Strict):
 
 
 class GroupInput(TeamInput):
+    tags: TagList = Field(default_factory=list)
     color: Color = "blue"
     members: list[UUID] = Field(default_factory=list, max_length=100)
     archived: bool = False
 
 
 class ProjectInput(TeamInput):
+    tags: TagList = Field(default_factory=list)
     color: Color = "blue"
     group_id: UUID | None = None
     archived: bool = False
@@ -52,11 +54,13 @@ class TaskInput(Strict):
     status: Literal["todo", "doing", "review", "done"] = "todo"
     priority: int = Field(default=4, ge=1, le=4)
     due_date: date | None = None
+    due_time: str = Field(default="", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$|^$")
+    alarm_minutes: int | None = Field(default=None, ge=0, le=1440)
     estimate: int = Field(default=0, ge=0, le=720)
     project_id: UUID | None = None
     assignees: list[UUID] = Field(default_factory=list, max_length=20)
     checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
-    tags: list[Tag] = Field(default_factory=list, max_length=12)
+    tags: TagList = Field(default_factory=list)
     dependencies: list[UUID] | None = Field(default=None, max_length=40)
     archived: bool = False
 
@@ -91,11 +95,11 @@ def team_read(team, role):
 
 
 def project_read(p):
-    return values(p, "id name description color group_id archived")
+    return values(p, "id name description color group_id archived tags")
 
 
 def task_read(t):
-    return values(t, "id title description status priority due_date estimate project_id assignees checklist tags dependencies archived version created_by created_at updated_at completed_at")
+    return values(t, "id title description status priority due_date due_time alarm_minutes estimate project_id assignees checklist tags dependencies archived version created_by created_at updated_at completed_at")
 
 
 def invite_read(i):
@@ -178,6 +182,26 @@ async def create_team(data: TeamInput, db: Db, user: Actor):
     return team_read(team, "owner")
 
 
+@router.get("/my-reminders")
+async def my_reminders(db: Db, user: Actor):
+    """Assigned, open reminders visible only to current team members."""
+    today = now().date()
+    rows = await db.execute(
+        select(TeamTask, Team.name)
+        .join(Team, TeamTask.team_id == Team.id)
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .where(TeamMember.user_id == user.id, Team.archived.is_(False),
+               TeamTask.archived.is_(False), TeamTask.status != "done",
+               TeamTask.alarm_minutes.is_not(None), TeamTask.due_time != "",
+               TeamTask.due_date >= today - timedelta(days=2),
+               TeamTask.due_date <= today + timedelta(days=3))
+    )
+    return {"reminders": [{"id": t.id, "team_id": t.team_id, "team_name": name,
+                            "title": t.title, "due_date": t.due_date,
+                            "due_time": t.due_time, "alarm_minutes": t.alarm_minutes}
+                           for t, name in rows if str(user.id) in t.assignees]}
+
+
 @router.get("/{team_id}")
 async def team_workspace(team_id: UUID, db: Db, user: Actor):
     team, role = await access(db, user.id, team_id)
@@ -191,7 +215,7 @@ async def team_workspace(team_id: UUID, db: Db, user: Actor):
     return {
         "team": team_read(team, role), "user_id": user.id,
         "members": [{**values(m, "user_id role joined_at"), "email": email} for m, email in members],
-        "groups": [{**values(g, "id name description color archived"), "members": [u for gid,u in group_links if gid == g.id]} for g in groups],
+        "groups": [{**values(g, "id name description color archived tags"), "members": [u for gid,u in group_links if gid == g.id]} for g in groups],
         "projects": [project_read(p) for p in projects],
         "tasks": [task_read(t) for t in tasks],
         "activity": [values(a, "id actor_id action target task_id created_at") for a in activity],
@@ -350,7 +374,8 @@ async def store_group(team_id, data, db, user, group_id=None):
     if group_id:
         group = await entity(db, TeamGroup, team_id, group_id)
         for k, v in data.model_dump(exclude={"members"}).items():
-            setattr(group, k, v)
+            if k != "tags" or k in data.model_fields_set:
+                setattr(group, k, v)
         await db.execute(delete(GroupMember).where(GroupMember.group_id == group.id))
     else:
         group = TeamGroup(team_id=team_id, **data.model_dump(exclude={"members"}))
@@ -359,7 +384,7 @@ async def store_group(team_id, data, db, user, group_id=None):
     db.add_all([GroupMember(group_id=group.id, user_id=m) for m in members])
     record(db, team_id, user.id, "group_updated" if group_id else "group_created", group.name)
     await db.commit()
-    return {**values(group, "id name description color archived"), "members": members}
+    return {**values(group, "id name description color archived tags"), "members": members}
 
 
 @router.post("/{team_id}/groups", status_code=201)
@@ -379,7 +404,8 @@ async def store_project(team_id, data, db, user, project_id=None):
     if project_id:
         project = await entity(db, TeamProject, team_id, project_id)
         for k,v in data.model_dump().items():
-            setattr(project,k,v)
+            if k != "tags" or k in data.model_fields_set:
+                setattr(project,k,v)
     else:
         project = TeamProject(team_id=team_id, **data.model_dump())
         db.add(project)
@@ -426,6 +452,14 @@ async def task_fields(db, team_id, data, existing=None):
         # Dependencies are a planning signal; allow explicit completion regardless.
     fields["dependencies"] = deps
     fields["assignees"] = [str(x) for x in assignees]
+    for key in ("due_time", "alarm_minutes"):
+        if existing and key not in data.model_fields_set:
+            fields[key] = getattr(existing, key)
+    if not fields["due_date"]:
+        fields["due_time"] = ""
+        fields["alarm_minutes"] = None
+    if fields["alarm_minutes"] is not None and not fields["due_time"]:
+        raise HTTPException(422, "A task alarm requires a due time")
     fields["tags"] = list(dict.fromkeys(fields["tags"]))
     return fields
 

@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 const uuid="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const team="teams/"+uuid;
 const paths: Record<string, RegExp[]> = {
-  GET: [/^integrations(?:\/google\/events|\/oauth\/request\/[A-Za-z0-9_-]{43})?$/,new RegExp("^(teams|time|"+team+"|"+team+"/(invites|work|messages)|"+team+"/tasks/"+uuid+"/comments)$","i")],
+  GET: [/^integrations(?:\/google\/events|\/oauth\/request\/[A-Za-z0-9_-]{43})?$/,new RegExp("^(teams|teams/my-reminders|time|"+team+"|"+team+"/(invites|work|messages)|"+team+"/tasks/"+uuid+"/comments)$","i")],
   POST: [/^integrations\/(keys|google\/(start|export)|telegram\/link|assistant|oauth\/approve)$/,new RegExp("^(teams|time|teams/join|"+team+"/(archive|restore|groups|projects|tasks|invites|work|messages|work/"+uuid+"/action|transfer/"+uuid+"|tasks/"+uuid+"/comments))$","i")],
   PUT: [new RegExp("^(time/"+uuid+"|"+team+"|"+team+"/(groups|projects|tasks|members|work|capacity|messages)/"+uuid+")$","i")],
   DELETE: [/^integrations\/(keys\/[0-9a-f]{64}|providers\/(google|telegram))$/,new RegExp("^(time/"+uuid+"|"+team+"/(members|invites|work|messages)/"+uuid+")$","i")],

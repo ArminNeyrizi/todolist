@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, AfterValidator
 from typing import Annotated
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,7 @@ Title = Annotated[
 Tag = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
 ]
+TagList = Annotated[list[Tag], Field(max_length=12), AfterValidator(lambda tags: list(dict.fromkeys(tags)))]
 ShortId = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 ShortText = Annotated[str, StringConstraints(max_length=240)]
 
@@ -38,7 +39,7 @@ class ChecklistItem(BaseModel):
 
 
 class TaskDetails(BaseModel):
-    tags: list[Tag] = Field(default_factory=list, max_length=12)
+    tags: TagList = Field(default_factory=list)
     checklist: list[ChecklistItem] = Field(default_factory=list, max_length=60)
     time: str = Field(default="", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$|^$")
     estimate: int = Field(default=0, ge=0, le=720)
@@ -47,18 +48,21 @@ class TaskDetails(BaseModel):
     starred: bool = False
     section: str = Field(default="", max_length=80)
     reminder: bool = False
+    reminder_minutes: int = Field(default=0, ge=0, le=1440)
     trashed_at: str | None = Field(default=None, max_length=60)
     created_at: str = Field(default="", max_length=60)
     source_task_id: str | None = Field(default=None, max_length=100)
 
 
 class ProjectDetails(BaseModel):
+    tags: TagList = Field(default_factory=list)
     description: str = Field(default="", max_length=4000)
     sections: list[Name] = Field(default_factory=list, max_length=30)
     starred: bool = False
 
 
 class Habit(BaseModel):
+    tags: TagList = Field(default_factory=list)
     id: ShortId
     title: Title
     color: Color
@@ -67,6 +71,7 @@ class Habit(BaseModel):
 
 
 class Goal(BaseModel):
+    tags: TagList = Field(default_factory=list)
     id: ShortId
     title: Title
     description: str = Field(max_length=4000)
@@ -77,6 +82,7 @@ class Goal(BaseModel):
 
 
 class Note(BaseModel):
+    tags: TagList = Field(default_factory=list)
     id: ShortId
     title: ShortText
     body: str = Field(max_length=20000)
@@ -85,6 +91,7 @@ class Note(BaseModel):
 
 
 class FocusSession(BaseModel):
+    tags: TagList = Field(default_factory=list)
     id: ShortId
     task_id: str | None = Field(max_length=100)
     title: ShortText
@@ -197,12 +204,18 @@ async def workspace(
     )
 
 
+def validate_task_schedule(data: TaskInput):
+    if data.details.reminder and (not data.due_date or not data.details.time):
+        raise HTTPException(422, "A task reminder requires a date and time")
+
+
 @router.post("/tasks", response_model=TaskRead, status_code=201)
 async def create_task(
     data: TaskInput,
     db: AsyncSession = Depends(get_async_session),
     user: User = Depends(current_active_user),
 ):
+    validate_task_schedule(data)
     if data.project_id:
         await owned_project(db, user.id, data.project_id)
     task = TodoTask(
@@ -224,6 +237,7 @@ async def update_task(
     user: User = Depends(current_active_user),
 ):
     task = await owned_task(db, user.id, task_id)
+    validate_task_schedule(data)
     if data.project_id:
         await owned_project(db, user.id, data.project_id)
     was_completed = task.completed

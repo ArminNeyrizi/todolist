@@ -2,7 +2,7 @@
 import {useState} from "react";
 import {Bell,Check,Grid2X2,Undo2} from "lucide-react";
 import {clock,initialBlock,occurs,overlap,readable,type TimeStore,type Block,type LogCategory,type TimeEntry} from "./time-data";
-import {dateKey,type Task,type TaskInput,type ProjectColor,blankDetails} from "./types";
+import {parseTags,taskDetails,dateKey,type Task,type TaskInput,type ProjectColor,blankDetails} from "./types";
 
 const palette: {key:LogCategory;en:string;fa:string;color:ProjectColor}[]=[
   {key:"focus",en:"Deep work",fa:"کار عمیق",color:"blue"},{key:"meeting",en:"Meeting",fa:"جلسه",color:"violet"},
@@ -22,7 +22,7 @@ export function TimeGrid({store,day,tasks,lang,onTask,announce}:{store:TimeStore
   }
   const taskItem=tasks.find(t=>t.id===task);
   const label=title.trim()||taskItem?.title||tr(preset.en,preset.fa);
-  const customTags=Array.from(new Set(tags.split(/[,،]/).map(s=>s.trim().replace(/^#/,"").slice(0,40)).filter(Boolean))).slice(0,12);
+  const customTags=Array.from(new Set([...parseTags(tags),...(taskItem?taskDetails(taskItem).tags:[])])).slice(0,12);
   async function save(){
     if(!selected.length||working||store.busy)return;
     const groups:number[][]=[];
