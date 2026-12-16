@@ -71,9 +71,9 @@ test("board status and planner calendar are interactive",async()=>{
   fireEvent.change(screen.getByLabelText("Status"),{target:{value:"doing"}});
   expect(stored().tasks[0].details?.stage).toBe("doing");
   fireEvent.click(screen.getByRole("button",{name:"Planner"}));
-  expect(await screen.findByText("Plan sprint")).toBeInTheDocument();
+  expect(await screen.findByRole("button",{name:"Plan sprint"})).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Month"}));
-  expect(screen.getByText("Plan sprint")).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Plan sprint"})).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Priority matrix"}));
   expect(screen.getByText("Urgent & important")).toBeInTheDocument();
 });

@@ -32,8 +32,8 @@ export async function register(prevState: unknown, formData: FormData) {
     if (error) {
       return { server_validation_error: getErrorMessage(error) };
     }
-  } catch (err) {
-    console.error("Registration error:", err);
+  } catch {
+    console.error("Registration request failed");
     return {
       server_error: "An unexpected error occurred. Please try again later.",
     };

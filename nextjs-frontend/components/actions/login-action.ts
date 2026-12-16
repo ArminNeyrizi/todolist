@@ -34,8 +34,8 @@ export async function login(prevState: unknown, formData: FormData) {
       return { server_validation_error: getErrorMessage(error) };
     }
     (await cookies()).set("accessToken", data.access_token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" });
-  } catch (err) {
-    console.error("Login error:", err);
+  } catch {
+    console.error("Login request failed");
     return {
       server_error: "An unexpected error occurred. Please try again later.",
     };

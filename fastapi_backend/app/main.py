@@ -59,12 +59,12 @@ app.include_router(items_router, prefix="/items")
 app.include_router(todos_router, prefix="/todos")
 add_pagination(app)
 
-@app.get("/")
+@app.get("/", tags=["system"])
 async def api_root():
     return {"name": "Daymark API", "version": "2.0.0", "docs": "/docs"}
 
 
-@app.get("/health")
+@app.get("/health", tags=["system"])
 async def health(db: AsyncSession = Depends(get_async_session)):
     try:
         await db.execute(text('SELECT 1 FROM todo_organizers LIMIT 1'))
