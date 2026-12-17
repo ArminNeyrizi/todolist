@@ -1,4 +1,4 @@
-import { taskDetails, type Task, type Workspace } from "./types";
+import { taskDetails, type CatalogTag, type Task, type Workspace } from "./types";
 
 export const DEVICE_VAULT_OWNER = "daymark-offline-owner-v1";
 const vaultKey=(owner:string)=>"daymark-offline-vault-v1:"+owner;
@@ -12,6 +12,7 @@ export async function deriveVaultKey(passphrase:string,salt:Uint8Array<ArrayBuff
   return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 }
 export type OfflineSnapshot = Workspace & {
+  tagCatalog?: CatalogTag[];
   fieldEditing?: { datesRequired: string[]; projectsLocked: string[] };
 };
 export type EditableTaskFields = Pick<Task, "title" | "description" | "due_date" | "priority" | "project_id">;
@@ -19,6 +20,7 @@ export type EditableTaskFields = Pick<Task, "title" | "description" | "due_date"
 export function personalSnapshot(state:Workspace):OfflineSnapshot{
   const tasks=state.tasks.filter(x=>!taskDetails(x).trashed_at);
   return {owner_id:state.owner_id,task_revisions:state.task_revisions,
+    tagCatalog:state.organizer?.tag_catalog?.map(({id,name,color})=>({id,name,color})),
     fieldEditing:{
       datesRequired:tasks.filter(t=>taskDetails(t).reminder).map(t=>t.id),
       projectsLocked:tasks.filter(t=>!!taskDetails(t).section).map(t=>t.id),
@@ -26,7 +28,7 @@ export function personalSnapshot(state:Workspace):OfflineSnapshot{
     projects:state.projects.map(({id,name,color})=>({id,name,color})),tasks:tasks.map(x=>{
     const d=taskDetails(x);
     return {id:x.id,title:x.title,completed:x.completed,completed_at:x.completed_at,priority:x.priority,
-      due_date:x.due_date,description:x.description,project_id:x.project_id,details:{...taskDetails(),repeat:d.repeat,completion_version:d.completion_version??null}};
+      due_date:x.due_date,description:x.description,project_id:x.project_id,details:{...taskDetails(),tags:d.tags,repeat:d.repeat,completion_version:d.completion_version??null}};
   })};
 }
 export function readVault(owner:string):RecordV1|null{
@@ -59,7 +61,8 @@ export type OfflineTaskDraft=DraftID & (
   {action:"create";title:string} |
   {action:"rename";title:string;expected_title:string} |
   {action:"trash";base_revision:string} |
-  {action:"edit";changes:Partial<EditableTaskFields>;expected:Partial<EditableTaskFields>}
+  {action:"edit";changes:Partial<EditableTaskFields>;expected:Partial<EditableTaskFields>} |
+  {action:"tag";tag_id:string;tagged:boolean;expected_tagged:boolean}
 );
 const draftsKey=(owner:string)=>"daymark-offline-drafts-v1:"+owner;
 

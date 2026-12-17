@@ -418,17 +418,22 @@ class OfflineOperation(BaseModel):
     owner_id: UUID
     operation_id: UUID
     task_id: UUID
-    action: Literal["create", "rename", "trash", "edit"]
+    action: Literal["create", "rename", "trash", "edit", "tag"]
     title: Title | None = None
     expected_title: Title | None = None
     base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     changes: OfflineEditableFields | None = None
     expected: OfflineEditableFields | None = None
+    tag_id: UUID | None = None
+    tagged: bool | None = Field(default=None, strict=True)
+    expected_tagged: bool | None = Field(default=None, strict=True)
 
     def fingerprint(self) -> str:
         # Keep deployed create/rename/trash receipts replayable across versions.
-        if self.action != "edit":
-            serial = self.model_dump_json(exclude={"changes", "expected"})
+        if self.action not in {"edit", "tag"}:
+            serial = self.model_dump_json(
+                exclude={"changes", "expected", "tag_id", "tagged", "expected_tagged"}
+            )
         else:
             serial = json.dumps(self.model_dump(mode="json", exclude_unset=True), sort_keys=True, separators=(",", ":"))
         return sha256(serial.encode()).hexdigest()
@@ -459,6 +464,14 @@ async def offline_task_operation(
     await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     if data.action != "edit" and {"changes", "expected"} & data.model_fields_set:
         raise HTTPException(422, "Unexpected edit fields")
+    tag_fields = {"tag_id", "tagged", "expected_tagged"}
+    if data.action == "tag":
+        if ({"title", "expected_title", "base_revision"} & data.model_fields_set or
+                data.tag_id is None or data.tagged is None or data.expected_tagged is None or
+                data.tagged == data.expected_tagged):
+            raise HTTPException(422, "Tag operation requires a catalog ID and changed membership")
+    elif tag_fields & data.model_fields_set:
+        raise HTTPException(422, "Unexpected tag fields")
     fingerprint = data.fingerprint()
     receipt = await db.get(TodoOfflineReceipt, (user.id, data.operation_id))
     if receipt is not None:
@@ -500,6 +513,23 @@ async def offline_task_operation(
                 raise HTTPException(409, {"code": "project_has_section", "fields": ["project_id"]})
             for field, value in changes.items():
                 setattr(task, field, value)
+        elif data.action == "tag":
+            # Online catalog writes and this journal share the owner lock. Match
+            # IDs rather than names so a deleted/recreated tag cannot be resurrected.
+            organizer = await db.get(TodoOrganizer, user.id)
+            catalog = OrganizerInput.model_validate(organizer.data if organizer else {}).tag_catalog
+            tag = next((entry for entry in catalog if entry.id == data.tag_id), None)
+            if tag is None:
+                raise HTTPException(409, {"code": "tag_unavailable"})
+            if (tag.name in details.tags) != data.expected_tagged:
+                raise HTTPException(409, {"code": "task_tag_changed"})
+            if data.tagged and len(details.tags) >= 12:
+                raise HTTPException(409, {"code": "task_tag_limit"})
+            tags = [*details.tags, tag.name] if data.tagged else [
+                name for name in details.tags if name != tag.name
+            ]
+            # Keep unrelated tags and raw detail fields untouched.
+            task.details = {**(task.details or {}), "tags": tags}
         elif data.action == "rename":
             if data.title is None or data.expected_title is None or data.base_revision is not None:
                 raise HTTPException(422, "Rename requires the old and new titles")

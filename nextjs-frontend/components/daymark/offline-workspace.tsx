@@ -9,6 +9,13 @@ import OfflinePlannerPanel,{type PlannerChange} from "./offline-planner";
 import {overlayCompletions,readCompletions,removeCompletion,storeCompletion} from "./completion-outbox";
 import {taskDetails,type Task,type Workspace} from "./types";
 
+type TagConflict = "tag_unavailable" | "task_tag_changed" | "task_tag_limit";
+type OfflineConflict = {draft:OfflineDraft;reason?:TagConflict};
+const tagConflictCopy:Record<TagConflict,[string,string]>={
+ tag_unavailable:["That tag no longer exists in your catalog.","این برچسب دیگه در فهرستت نیست."],
+ task_tag_changed:["This tag assignment changed on another device.","اتصال این برچسب روی دستگاه دیگری عوض شده."],
+ task_tag_limit:["This task already has the maximum number of tags.","تعداد برچسب‌های این تسک به سقف رسیده."],
+};
 type LocalState={workspace:OfflineSnapshot;key:CryptoKey;salt:Uint8Array<ArrayBuffer>;drafts:OfflineDraft[];planner:OfflinePlanner|null};
 
 export default function OfflineWorkspace(){
@@ -17,7 +24,7 @@ export default function OfflineWorkspace(){
  const [title,setTitle]=useState(""),[editing,setEditing]=useState<string|null>(null);
  const [fields,setFields]=useState<EditableTaskFields|null>(null);
  const typing=useRef(false),plannerEditing=useRef(false);
- const [conflict,setConflict]=useState<OfflineDraft|null>(null);
+ const [conflict,setConflict]=useState<OfflineConflict|null>(null);
  const active=useRef<LocalState|null>(null),changing=useRef(false),syncing=useRef(false);
  const fa=lang==="fa";
  function publish(state:LocalState|null){active.current=state;setLocal(state);}
@@ -58,7 +65,18 @@ export default function OfflineWorkspace(){
         cache:"no-store",signal:AbortSignal.timeout(8000)});
       if(!alive||active.current!==state)return false;
       if(ack.status===404||ack.status===409||ack.status===422){
-       rejected??=draft;setConflict(rejected);continue;
+       if(!rejected){
+        rejected=draft;
+        let reason:TagConflict|undefined;
+        if(draft.action==="tag"&&ack.status===409){
+         const body=await ack.json().catch(()=>null);
+         const code=body?.detail?.code;
+         if(code==="tag_unavailable"||code==="task_tag_changed"||code==="task_tag_limit")reason=code;
+        }
+        if(!alive||active.current!==state)return false;
+        setConflict({draft,reason});
+       }
+       continue;
       }
       if(!ack.ok||(await ack.json()).applied!==true)return false;
       plannerUpdated||=isBlockDraft(draft);
@@ -128,6 +146,14 @@ export default function OfflineWorkspace(){
   const draft=taskDrafts.find(d=>d.task_id===t.id);
   if(draft?.action==="rename")return {...t,title:draft.title};
   if(draft?.action==="edit")return {...t,...draft.changes};
+  if(draft?.action==="tag"){
+   const name=local?.workspace.tagCatalog?.find(tag=>tag.id===draft.tag_id)?.name;
+   if(name){
+    const details=taskDetails(t);
+    const tags=details.tags.filter(tag=>tag!==name);
+    return {...t,details:{...details,tags:draft.tagged?[...tags,name]:tags}};
+   }
+  }
   return t;
  })??[];
  const editingTask=local?.workspace.tasks.find(t=>t.id===editing);
@@ -176,6 +202,27 @@ export default function OfflineWorkspace(){
    if(active.current===local)publish({...local,drafts:next});
    clearEditor();
   }catch{setError(fa?"تغییر ذخیره نشد":"Change was not saved")}
+  finally{changing.current=false;setBusy(false)}
+ }
+ async function queueTag(task:Task,tagId:string,desired:boolean){
+  if(!local||!owner||changing.current||syncing.current||pending.some(x=>x.taskId===task.id))return;
+  const tag=local.workspace.tagCatalog?.find(item=>item.id===tagId);
+  const original=local.workspace.tasks.find(item=>item.id===task.id);
+  if(!tag||!original)return;
+  const baseTags=taskDetails(original).tags;
+  const expected=baseTags.includes(tag.name);
+  if(desired===expected||desired&&baseTags.length>=12)return;
+  changing.current=true;setBusy(true);setError("");
+  try{
+   const next=await withDraftLock(owner,async()=>{
+    const current=await readDrafts(owner,local.key);
+    if(current.some(item=>isTaskDraft(item)&&item.task_id===task.id))throw Error("Task already pending");
+    const draft:OfflineTaskDraft={operation_id:crypto.randomUUID(),task_id:task.id,
+      action:"tag",tag_id:tag.id,tagged:desired,expected_tagged:expected};
+    const updated=[...current,draft];await writeDrafts(owner,local.key,updated);return updated;
+   });
+   if(active.current===local)publish({...local,drafts:next});
+  }catch{setError(fa?"تغییر برچسب ذخیره نشد":"Tag change was not saved")}
   finally{changing.current=false;setBusy(false)}
  }
  async function queueBlock(change:PlannerChange){
@@ -257,14 +304,33 @@ export default function OfflineWorkspace(){
     <button type="submit" disabled={busy}>{editing?(fields?(fa?"ذخیرهٔ تغییرات":"Save changes"):(fa?"تغییر عنوان":"Rename")):(fa?"ساخت تسک":"Create task")}</button>
     {editing&&<button type="button" onClick={clearEditor}>{fa?"لغو":"Cancel"}</button>}
    </form>
-   {conflict&&<div role="alert">{fa?"تعارض با نسخهٔ سرور؛ پیش‌نویس هنوز ذخیره است.":"Server conflict; your draft is still saved."} <button type="button" onClick={()=>void discard(conflict)}>{fa?"کنار گذاشتن تغییر محلی":"Discard local change"}</button></div>}
+   {conflict&&<div role="alert">{fa?"تعارض با نسخهٔ سرور؛ پیش‌نویس هنوز ذخیره است.":"Server conflict; your draft is still saved."} {conflict.reason&&tagConflictCopy[conflict.reason][fa?1:0]} <button type="button" onClick={()=>void discard(conflict.draft)}>{fa?"کنار گذاشتن تغییر محلی":"Discard local change"}</button></div>}
+   {!local.workspace.tagCatalog&&<p>{fa?"برای تغییر برچسب‌ها، نسخهٔ آفلاین را یک‌بار آنلاین دوباره آماده کن.":"Refresh your offline copy while online to edit tags."}</p>}
    <ul>
     {taskDrafts.filter(d=>d.action==="create").map(d=><li key={d.task_id}>{d.title} · {fa?"در انتظار سینک":"Pending sync"}</li>)}
-    {rendered.map(task=>{const queued=taskDrafts.some(d=>d.task_id===task.id);return <li key={task.id}>
+    {rendered.map(task=>{
+     const queued=taskDrafts.some(d=>d.task_id===task.id);
+     const tags=taskDetails(task).tags;
+     const catalog=local.workspace.tagCatalog??[];
+     return <li key={task.id}>
      <label><input type="checkbox" checked={task.completed} disabled={queued||taskDetails(task).repeat!=="none"||pending.some(x=>x.taskId===task.id&&x.conflict)} onChange={()=>toggle(task)}/> {task.title}</label>
      <button type="button" disabled={queued||busy||pending.some(x=>x.taskId===task.id)} onClick={()=>editTask(task)}>{constraints?(fa?"ویرایش تسک":"Edit task"):(fa?"ویرایش عنوان":"Edit title")}</button>
      {constraints&&<div>{task.description&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{task.description}</p>}
       <small>{[task.due_date,"P"+task.priority,live.projects.find(p=>p.id===task.project_id)?.name].filter(Boolean).join(" · ")}</small></div>}
+     {!!tags.length&&<p aria-label={fa?"برچسب‌های تسک":"Task tags"}>{tags.map(tag=>"#"+tag).join(" · ")}</p>}
+     {!!catalog.length&&<details>
+      <summary>{fa?"ویرایش برچسب‌های تسک":"Edit task tags"}</summary>
+      <fieldset disabled={queued||busy||pending.some(x=>x.taskId===task.id)}>
+       <legend>{fa?"برچسب‌های موجود":"Existing tags"}</legend>
+       {catalog.map(tag=>{
+        const selected=tags.includes(tag.name);
+        return <label key={tag.id} style={{display:"block"}}>
+         <input type="checkbox" checked={selected} disabled={!selected&&tags.length>=12}
+          onChange={event=>void queueTag(task,tag.id,event.target.checked)}/> {tag.name}
+        </label>;
+       })}
+      </fieldset>
+     </details>}
      <button type="button" disabled={queued||busy||!live.task_revisions?.[task.id]||pending.some(x=>x.taskId===task.id)} onClick={()=>{if(window.confirm(fa?"به سطل زباله منتقل شود؟":"Move to trash?"))void queueTask("trash",task)}}>{fa?"انتقال به سطل":"Move to trash"}</button>
     </li>})}
    </ul>
