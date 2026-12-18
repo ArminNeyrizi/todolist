@@ -19,7 +19,7 @@ beforeEach(() => {
   });
 });
 
-test("creates and completes a task, keeps it after remount, and supports RTL", async () => {
+test("creates and completes a task and keeps it after remount", async () => {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({tasks: [], projects: []}));
   const { unmount } = render(<DaymarkWorkspace />);
   await waitFor(() => expect(screen.getAllByRole("button", { name: t.addTask })[0]).toBeEnabled());
@@ -31,8 +31,29 @@ test("creates and completes a task, keeps it after remount, and supports RTL", a
   fireEvent.click(screen.getByRole("button", {name: t.markDone + ": Ship Daymark"}));
   await waitFor(() => expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).tasks[0].completed).toBe(true));
   unmount();
-  const {container} = render(<DaymarkWorkspace />);
+  render(<DaymarkWorkspace />);
   await screen.findByRole("button", {name: t.undo + ": Ship Daymark"});
-  fireEvent.click(screen.getByRole("button", {name: t.language}));
-  expect(container.querySelector(".dm-shell")).toHaveAttribute("dir", "rtl");
 });
+
+test("language is changed only in Settings and persists after remount", async () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ tasks: [], projects: [] }));
+  const { container, unmount } = render(<DaymarkWorkspace />);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: t.addTask })[0]).toBeEnabled());
+  expect(within(container.querySelector(".dm-topbar") as HTMLElement).queryByRole("button", { name: "فارسی" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const englishOptions = screen.getByRole("group", { name: "Language" });
+  expect(within(englishOptions).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(within(englishOptions).getByRole("button", { name: "فارسی" }));
+  expect(container.querySelector(".dm-shell")).toHaveAttribute("dir", "rtl");
+  expect(container.querySelector(".dm-shell")).toHaveAttribute("lang", "fa");
+  expect(localStorage.getItem("daymark-language")).toBe("fa");
+  expect(within(screen.getByRole("group", { name: "زبان" })).getByRole("button", { name: "فارسی" })).toHaveAttribute("aria-pressed", "true");
+  unmount();
+  const reopened = render(<DaymarkWorkspace />);
+  await waitFor(() => expect(reopened.container.querySelector(".dm-shell")).toHaveAttribute("lang", "fa"));
+  fireEvent.click(screen.getByRole("button", { name: "تنظیمات" }));
+  const persianOptions = await screen.findByRole("group", { name: "زبان" });
+  fireEvent.click(within(persianOptions).getByRole("button", { name: "English" }));
+  expect(reopened.container.querySelector(".dm-shell")).toHaveAttribute("dir", "ltr");
+  expect(localStorage.getItem("daymark-language")).toBe("en");
+}, 15000);

@@ -273,7 +273,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
   },[mode,ready,flushCompletions,renderWorkspace]);
   function go(next:View){setView(next);setQuery("");setNavOpen(false);setFilter(emptyFilter());setFilterOpen(false);setDisplay("list");setSelecting(false);setSelected(new Set());setDialog(null)}
   const newTask=(draft?:Partial<TaskInput>)=>setDialog({type:"task",draft});
-  const changeLanguage=()=>{const next=lang==="en"?"fa":"en";setLang(next);safeStorage.set("daymark-language",next)};
+  const changeLanguage=(next:Language)=>{setLang(next);safeStorage.set("daymark-language",next)};
   const changeTheme=()=>{setDark(v=>{safeStorage.set("daymark-theme",v?"light":"dark");return !v})};
   useEffect(()=>{
     const keyboard=(ev:KeyboardEvent)=>{
@@ -466,7 +466,7 @@ export default function DaymarkWorkspace({ mode = "local", cloudAvailable=false 
     </aside>
     <div className="dm-content">
       <header className="dm-topbar"><div className="dm-header-left"><button className="dm-icon dm-menu" aria-label={t.menu} onClick={()=>setNavOpen(true)}><Menu size={23}/></button><span className="dm-top-title">{t.workspace}</span><span className="dm-slash">/</span><strong>{title}</strong></div>
-        <div className="dm-header-right"><div className="dm-search"><Search size={17}/><input ref={inputRef} aria-label={t.search} placeholder={t.search} value={query} onChange={ev=>setQuery(ev.target.value)}/>{query?<button className="dm-icon" title={t.clearSearch} aria-label={t.clearSearch} onClick={()=>setQuery("")}><X size={15}/></button>:<kbd><Command size={11}/> K</kbd>}</div><button className="dm-icon dm-bell" title={e.notification} aria-label={e.notification} onClick={()=>setDialog({type:"reminders"})}><Bell size={19}/>{reminders.length>0&&<i>{reminders.length}</i>}</button><button className="dm-language" onClick={changeLanguage}>{t.language}</button><button className="dm-icon dm-theme" title={t.theme} aria-label={t.theme} onClick={changeTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button></div>
+        <div className="dm-header-right"><div className="dm-search"><Search size={17}/><input ref={inputRef} aria-label={t.search} placeholder={t.search} value={query} onChange={ev=>setQuery(ev.target.value)}/>{query?<button className="dm-icon" title={t.clearSearch} aria-label={t.clearSearch} onClick={()=>setQuery("")}><X size={15}/></button>:<kbd><Command size={11}/> K</kbd>}</div><button className="dm-icon dm-bell" title={e.notification} aria-label={e.notification} onClick={()=>setDialog({type:"reminders"})}><Bell size={19}/>{reminders.length>0&&<i>{reminders.length}</i>}</button><button className="dm-icon dm-theme" title={t.theme} aria-label={t.theme} onClick={changeTheme}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button></div>
       </header>
       {mode==="cloud"&&(pendingCompletion.count>0||pendingCompletion.conflicts>0)&&<div className="dm-main" role="status">
         {pendingCompletion.count>0&&<span>{lang==="fa"?"تغییرهای محلی در انتظار همگام‌سازی":"Local changes pending sync"} ({pendingCompletion.count})</span>}
