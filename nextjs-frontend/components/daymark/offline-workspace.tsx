@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from "react";
 import {
  DEVICE_VAULT_OWNER,isBlockDraft,isTaskDraft,openVault,personalSnapshot,projectPlanner,pullPlanner,readDrafts,
  readPlanner,savePlanner,saveVault,withDraftLock,writeDrafts,type EditableTaskFields,type OfflinePlanner,
- type OfflineSnapshot,type OfflineDraft,type OfflineBlockDraft,type OfflineTaskDraft
+ type OfflineSnapshot,type OfflineDraft,type OfflineBlockDraft,type OfflineTaskDraft,type VaultSalt
 } from "./offline-vault";
 import OfflinePlannerPanel,{type PlannerChange} from "./offline-planner";
 import {overlayCompletions,readCompletions,removeCompletion,storeCompletion} from "./completion-outbox";
@@ -16,7 +16,7 @@ const tagConflictCopy:Record<TagConflict,[string,string]>={
  task_tag_changed:["This tag assignment changed on another device.","اتصال این برچسب روی دستگاه دیگری عوض شده."],
  task_tag_limit:["This task already has the maximum number of tags.","تعداد برچسب‌های این تسک به سقف رسیده."],
 };
-type LocalState={workspace:OfflineSnapshot;key:CryptoKey;salt:Uint8Array<ArrayBuffer>;drafts:OfflineDraft[];planner:OfflinePlanner|null};
+type LocalState={workspace:OfflineSnapshot;key:CryptoKey;salt:VaultSalt;drafts:OfflineDraft[];planner:OfflinePlanner|null};
 
 export default function OfflineWorkspace(){
  const [lang,setLang]=useState<"en"|"fa">("en"),[pass,setPass]=useState(""),[local,setLocal]=useState<LocalState|null>(null);

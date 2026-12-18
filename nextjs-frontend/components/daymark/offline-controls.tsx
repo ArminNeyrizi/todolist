@@ -1,13 +1,13 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {deriveVaultKey,DEVICE_VAULT_OWNER,openVault,pullPlanner,readVault,savePlanner,saveVault} from "./offline-vault";
+import {deriveVaultKey,DEVICE_VAULT_OWNER,openVault,pullPlanner,readVault,savePlanner,saveVault,type VaultSalt} from "./offline-vault";
 import type {Workspace} from "./types";
 
 export function OfflineControls({state,lang}:{state:Workspace;lang:"en"|"fa"}){
  const owner=state.owner_id;
  const fa=lang==="fa";
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[pass,setPass]=useState(""),[status,setStatus]=useState("");
- const vault=useRef<{owner:string;key:CryptoKey;salt:Uint8Array<ArrayBuffer>}|null>(null);
+ const vault=useRef<{owner:string;key:CryptoKey;salt:VaultSalt}|null>(null);
  const writes=useRef(Promise.resolve());
  useEffect(()=>{
   if(!owner)return;
