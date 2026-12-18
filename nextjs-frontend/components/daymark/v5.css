@@ -1,6 +1,7 @@
-@font-face{font-family:Daymark Arabic;src:url('/fonts/noto-arabic-regular.woff') format('woff');font-weight:100 500;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
-@font-face{font-family:Daymark Arabic;src:url('/fonts/noto-arabic-bold.woff') format('woff');font-weight:600 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
-.dm-shell[lang=fa]{font-family:"Daymark Arabic",Tahoma,Arial,sans-serif;line-height:1.75}
+@font-face{font-family:Peyda;src:url('/fonts/peyda/PeydaWeb-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:Peyda;src:url('/fonts/peyda/PeydaWeb-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:Peyda;src:url('/fonts/peyda/PeydaWeb-SemiBold.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+.dm-shell[lang=fa]{font-family:Peyda,var(--font-geist-sans),Tahoma,Arial,sans-serif;line-height:1.75}
 .dm-shell button:focus-visible,.dm-shell a:focus-visible,.dm-shell input:focus-visible,.dm-shell select:focus-visible{outline:2px solid #5587ff;outline-offset:3px}
 .dm-shell .dm-checkbox-label{display:flex;align-items:center;justify-content:flex-start;gap:8px;line-height:1.5}.dm-shell .dm-checkbox-label input{width:18px;height:18px;flex-shrink:0;margin:0;accent-color:#5574e9}
 .dm-mobile-nav{display:none}.dm-integrations{display:grid;gap:16px;max-width:1060px;margin:auto}
