@@ -1,7 +1,7 @@
 // Daymark guest workspace offline support. Authenticated pages, cookies and API
 // responses are never cached by this worker.
-const CACHE = "daymark-public-v2-1";
-const publicFiles = ["/", "/manifest.webmanifest", "/icons/daymark-192.png", "/icons/daymark-512.png"];
+const CACHE = "daymark-public-v2-2";
+const publicFiles = ["/", "/manifest.webmanifest", "/icons/daymark-192.png", "/icons/daymark-512.png", "/fonts/peyda/PeydaWeb-Regular.woff2", "/fonts/peyda/PeydaWeb-Medium.woff2", "/fonts/peyda/PeydaWeb-SemiBold.woff2"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
